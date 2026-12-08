@@ -1,0 +1,244 @@
+# PRD: AJ Voice Agent, Guided Entry Onboarding (Tiered Profile and JANZZ Creation)
+
+**Status:** Draft v1 · **Owner:** Product · **Reviewers:** PO, UX/UI Lead, Engineering, Legal
+**Legend:** **[C]** confirmed decision · **[A]** assumption to validate · **[R]** recommendation
+
+---
+
+## 1. Overview
+
+**Problem.** Today's guided entry is a long field-by-field form: about 15 profile groups and a 7-step JANZZ Part 1, plus Part 2 (contractual formalities). It is ordered by data model, not by value to the user, and turning it into a read-aloud form would reproduce the same effort.
+
+**Solution.** A voice-and-text agent (**AJ**) that onboards users through two **separate journeys**:
+
+1. **Profile creation** (one per user).
+2. **JANZZ creation** (a job-search profile; a user can have many).
+
+Fields are split into **three tiers**. AJ covers Tier 1 conversationally, then asks at a **decision point** whether to go deeper or move on. The user can close and resume at any time.
+
+**Markets:** Switzerland, Indonesia, Vietnam **[C]**.
+
+---
+
+## 2. Goals and success metrics
+
+All targets are **[R]**. The baseline of the current form is not yet measured, so each target is relative until it is.
+
+| Goal | Metric | Target |
+|---|---|---|
+| Faster path to value | Median time to first job matches | ≥30% faster than the current form |
+| Higher completion | Tier 1 completion rate, by market | Baseline + 15 points |
+| Low effort for second JANZZ | Questions asked in JANZZ #2 vs #1 | ≤50% |
+| Data quality | Fields corrected by the user at review | ≤10% |
+| Trust | Rating of "AJ understood me" (1–7) | Median ≥5.5 |
+| Retention of detail | Tier 2 completed within 7 days of return | To baseline |
+| Voice viability | Voice-to-text fallback rate (ID/VN) | ≤25% of sessions |
+
+**Non-goals (this release):** employer-side flows, interview coaching, reading the schema aloud as a form, inferring anything from voice characteristics.
+
+---
+
+## 3. Users
+
+| Persona **[A]** | Need | Design response |
+|---|---|---|
+| **Talker** (mobile, ID/VN) | Say it once, minimal typing | Voice default, typed only for identifiers |
+| **Form-filler** (desktop, CH) | See and control everything | Visible canvas, "Fill myself" mode, "Edit manually" |
+| **Speed-seeker** | Finish fast, often from a CV | CV pre-fill, verify instead of ask |
+| **Jargon-lost** | Help with job-search terms | Plain-language questions, ontology chips |
+
+---
+
+## 4. Scope and structure
+
+```
+Onboarding
+├─ Lobby: language, mic check, CV upload [C], mode (Talk / Type / Fill myself)
+├─ Profile journey:  Tier 1 → DP1 → Tier 2 → extras gate → Tier 3
+└─ JANZZ journey:    Tier 1 → DP2 → Tier 2 → extras gate → Tier 3
+                     → Job matches → DP3 (another JANZZ?)
+```
+
+- **DP1:** "Add more detail, or continue to your JANZZ?"
+- **DP2:** "Add more detail, or see your job matches?"
+- **DP3:** "Want another JANZZ?" (asked after the first matches **[R]**, to be A/B tested)
+- Each decision point has a third option, **Later**, states the effort, and never times out **[R]**.
+
+### 4.1 Field tiers
+
+**Profile**
+
+| Tier | Fields |
+|---|---|
+| **1 Essentials** | Unique profile name (agent-proposed), name, country + city, contact (WhatsApp/email, typed) |
+| **2 Details** | Street/state, nationality(ies), highest education level (derived or confirmed), links (pasted), profile picture (upload) |
+| **3 Extras** | Achievements (+ documents), memberships, hobbies, place of birth, birthdate, marital status\*, religion\* |
+
+**JANZZ**
+
+| Tier | Fields |
+|---|---|
+| **1 Core search** | Title (auto-generated), occupation, paid work experience, contract type, main skills, work permit, desired place of work, availability, oral language level (Tier 1 in CH, Tier 2 in ID/VN **[A]**) |
+| **2 Details** | Specializations, functions/roles, target industries, education + qualification, full skills with levels, written language level, vehicle/machine\*\*, desired salary |
+| **3 Extras** | Education details (duration, graduation, GPA), earlier jobs, social tag\* |
+
+\* **Sensitive:** optional card only, never asked cold by voice **[R]**.
+\*\* Moves to Tier 1 when the occupation implies it (driver, forklift, machine operator).
+
+**Minimum viable JANZZ [A]:** occupation, desired place of work, contract type, plus experience or skills. Engineering to confirm matching can run on it.
+
+---
+
+## 5. Functional requirements
+
+### 5.1 Onboarding and lobby
+| ID | Requirement |
+|---|---|
+| FR-01 | The lobby offers language selection, a mic check, optional CV upload, and mode choice (Talk / Type / Fill myself). |
+| FR-02 | CV upload happens before the AJ call and pre-fills both journeys. AJ verifies CV-derived values rather than accepting them silently **[C]**. |
+| FR-03 | If mic access is denied, the flow defaults to Type with no error tone. |
+
+### 5.2 Tiers and decision points
+| ID | Requirement |
+|---|---|
+| FR-10 | Profile and JANZZ creation are separate journeys, each with its own tier state **[C]**. |
+| FR-11 | A user has exactly one profile and one or more JANZZs **[C]**. |
+| FR-12 | Each field has a tier, modality, and sensitivity flag in the field registry. Tiers are configurable per market and per situation without a code change **[R]**. |
+| FR-13 | AJ covers Tier 1 of each journey by conversation, then presents the matching decision point (DP1 or DP2) **[C]**. |
+| FR-14 | Decision points state the estimated effort, offer Add more detail / Continue / Later, are speakable, and persist until answered. |
+| FR-15 | After Tier 2, a softer gate offers Tier 3. Tier 3 is never pushed in the first session. |
+| FR-16 | After the first matches are shown, AJ offers another JANZZ (DP3). An **Add JANZZ** control is always visible. |
+
+### 5.3 Conversation behavior
+| ID | Requirement |
+|---|---|
+| FR-20 | AJ opens each journey with one open question, then asks 1–4 grouped questions per turn **[C]**. |
+| FR-21 | AJ never reads field labels as a form. It states a purpose ("Where are you based?"). |
+| FR-22 | **Verify, don't ask:** values from CV, sign-up or earlier answers are confirmed in context, not asked. |
+| FR-23 | **Opportunistic capture:** a later-tier fact mentioned early is captured at once and not asked again. |
+| FR-24 | Acknowledge by adding value, not by echoing the answer back. |
+| FR-25 | Ontology ambiguity shows chips (up to 2 levels) with "Keep X" and "None of these" **[C]**. Maximum two clarifications per field, then chips, "not sure" or park. |
+| FR-26 | Confirmation by risk: implicit by default; explicit for identifiers, sensitive fields, final JANZZ creation; confirm card for every removal **[C]**. |
+| FR-27 | **Dynamic tiers:** first-job users swap paid experience for education and skills in Tier 1; occupations implying vehicles pull that field into Tier 1. |
+
+### 5.4 Voice and text
+| ID | Requirement |
+|---|---|
+| FR-30 | Push-to-talk **[C]**: tap = lock-to-talk, press-and-hold = hold-to-talk, press during AJ speech = barge-in (audio stops within 200 ms **[R]**). |
+| FR-31 | Names, emails, phone numbers and URLs are typed or pasted, never captured by speech only. |
+| FR-32 | All AJ speech is shown as captions. Text input is available for every field, per field, at any time. |
+| FR-33 | Silence: hint at ~8 s, offer to type at ~20 s, pause with everything saved at ~60 s **[R]**. |
+| FR-34 | Two failed recognitions on a field switch that field to typing, with a one-line reason. |
+| FR-35 | Voice fallback chain: ElevenLabs → OpenAI TTS → browser voice → text-only **[C]**. Text-only is a normal state. |
+| FR-36 | "Edit manually" opens the classic card form for that section **[C]**. |
+
+### 5.5 Reuse and multiple JANZZs
+| ID | Requirement |
+|---|---|
+| FR-40 | Every field stores source (CV / voice / typed / reused / inferred), confidence and confirmed status. |
+| FR-41 | Highest education level is derived from education detail and confirmed, not asked twice. |
+| FR-42 | Residence and desired place of work are separate fields **[C]**. The residence is offered as a chip, never assumed. |
+| FR-43 | JANZZ #2 starts with one reuse question (languages, work permit, education) and then asks only differences. |
+| FR-44 | If the user describes two directions at once, AJ proposes splitting them into two JANZZs. |
+
+### 5.6 Save, pause and resume
+| ID | Requirement |
+|---|---|
+| FR-50 | Every confirmed field autosaves. Unconfirmed drafts are never used for matching **[R]**. |
+| FR-51 | The user can pause, close and resume in a later session **[C]**. |
+| FR-52 | On return, AJ greets by state: mid Tier 1, decision point unanswered, Tier 2 open, or essentials done. An unanswered decision point is asked again as it was. |
+| FR-53 | Skipped questions (for example salary, industries, birthdate, marital status) return once after 8+ hours **[C]**, only in a session where that tier is open. |
+| FR-54 | Progress is shown as tier checkmarks per journey, not percentages **[R]**. |
+
+### 5.7 Sensitive data and special cases
+| ID | Requirement |
+|---|---|
+| FR-60 | Religion, marital status and the social tag live in an "Optional · private" zone, with "Prefer not to say" as an equal choice. AJ does not ask them by voice. |
+| FR-61 | Social-tag values (First job, Aged 50+, Special, Underage youth) are only proposed on a confirm card when derived from stated data. They are never applied silently. |
+| FR-62 | Nothing is inferred from voice characteristics. Only the transcript is used **[R]**. |
+| FR-63 | If a birthdate or statement indicates a minor, the flow follows the underage policy once defined **[A]**. Until then, flag for review. |
+
+---
+
+## 6. UX requirements (summary)
+
+- **Layout:** stage (AJ orb, captions, push-to-talk) plus canvas (field cards). Mobile: bottom sheet canvas. Desktop: two columns.
+- **Field card states:** empty, listening target, draft, confirmed, needs a look, parked, optional-private. State is shown by icon and text, never color alone.
+- **Companion controls:** chips (closed sets), typed sheet (identifiers), pickers (dates), upload sheet.
+- **Screens:** lobby, CV reading, Profile T1/T2/T3, bridge, JANZZ T1/T2/T3, ontology sheet, matches, dashboard, resume, pause, error states.
+- Full spec: the interaction design proposal (screen inventory S0–E4).
+
+## 7. Non-functional requirements
+
+| Area | Requirement |
+|---|---|
+| **Accessibility** | WCAG 2.2 AA target **[R]**, 44 px touch targets, captions, keyboard shortcuts, reduced motion, screen-reader announcements for captures |
+| **Latency** | Grouped-question fallback after 3 s **[C]**; barge-in ≤200 ms **[R]**; p95 targets for ASR and agent turns to be set by Engineering |
+| **Localization** | ID, VN, DE, FR, IT, EN **[A]**. Copy externalized, allow 30–40% text expansion. Localize, don't just translate |
+| **Architecture** | Mastra agent, field registry, per-market deployment of the same build (CH, ID, VN) with a speech gateway in front of a regional GPU pool **[C]**. Single shared state across Talk, Type and Fill myself modes |
+| **Reliability** | Offline queue for captured values; no data loss on disconnect |
+| **Privacy** | Audio used for transcription only, not retained **[A]**. Consent notice in the lobby. Legal review per market |
+
+---
+
+## 8. Analytics
+
+Events (per field and per session): `lobby_mode_selected`, `cv_uploaded`, `field_captured` (source, confidence), `field_confirmed`, `field_corrected`, `field_parked`, `tier_completed`, `decision_point_shown` / `_chosen` (choice), `voice_to_text_switch` (reason), `recognition_failure`, `barge_in`, `session_paused` / `_resumed`, `matches_shown`, `jan_zz_created`, `second_janzz_started`. Segment by market, device, persona proxy and mode.
+
+---
+
+## 9. Release phasing **[R]**
+
+| Phase | Scope |
+|---|---|
+| **PoC** | Profile and JANZZ Tier 1 by voice and text, decision points, field cards with "Edit manually", CV verification, resume, scripted tier 2 |
+| **MVP** | Full tier 2/3, ontology chips, reuse for JANZZ #2, dynamic tiers, per-field text fallback, deferred-question return, dashboard |
+| **Later** | Must/Prefer tagging, WhatsApp/email re-engagement **[A]**, results preview while talking |
+
+---
+
+## 10. Dependencies and risks
+
+| Risk / dependency | Mitigation |
+|---|---|
+| ASR quality in Bahasa Indonesia, Vietnamese and Swiss languages, incl. code-switching | Test per market early; text fallback per field |
+| Ontology mapping errors | Chips, "None of these", unmapped values flagged for ontology review |
+| Matching cannot run on Tier 1 alone | Confirm minimum field set before building DP2 |
+| Sensitive fields and minors | Legal review before launch; private zone; no voice inference |
+| Agent feels like a chatbot | Grouping, verify-not-ask, add-value acknowledgments; test "felt like a chatbot" item |
+| Duplicate person-level data across JANZZs | Data-model decision (below) |
+
+---
+
+## 11. Open questions
+
+**PO**
+1. Is "Title" the name of the search? Is there a cap on JANZZs per user?
+2. Purpose of each social tag? What does **Special** mean? Does the platform onboard under-18 users?
+3. Salary: Tier 2 (recommended) or Tier 1?
+4. Is any profile field required before matches?
+5. DP3 before or after the first matches (A/B)?
+
+**Engineering**
+6. Minimum field set for a valid matching query.
+7. Can languages, education, work permit and social tag live at profile level and be referenced by each JANZZ?
+8. Can tiers be configured per market and situation in the registry?
+9. How is tier state stored and recovered across sessions and devices?
+10. Detail-to-level mapping for education Level 1–8 (scale, e.g., ISCED or EQF)?
+
+**Legal**
+11. Sensitivity of religion, marital status, birthdate, nationality and the social tag under Swiss, Indonesian and Vietnamese rules. Voice data and minors.
+
+**UX/UI**
+12. Brand tokens, AJ visual identity (orb), mobile tier-tracker format.
+
+---
+
+## 12. Acceptance criteria (release gate)
+
+- A first-time user can complete the full path: lobby → Profile Tier 1 → DP1 → JANZZ Tier 1 → DP2 → matches → DP3 → second JANZZ with the reuse question.
+- Choosing "Add more detail" runs Tier 2 and then the extras gate. "Later" leaves the decision point pending on resume.
+- Closing and resuming restores the exact state with the right greeting.
+- Sensitive fields appear only in the private zone and AJ never asks them by voice.
+- Every removal shows a confirm card. Progress shows checkmarks, not percentages.
+- All AJ speech has captions, and every field can be completed by text and by keyboard alone.

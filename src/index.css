@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "DM Sans", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-janzz-sky: #259EB3;
+  --color-janzz-teal: #1D8CA3;
+  --color-janzz-deep: #0C587C;
+  --color-janzz-dock: #074A6E;
+  --color-janzz-mint: #4ABAB9;
+  --color-janzz-aqua: #36A8B8;
+  --color-janzz-surface: #F4F8FA;
+  --color-janzz-ink: #0F2430;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-janzz-surface);
+    color: var(--color-janzz-ink);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+/* Figma-inspired ocean teal stage gradient */
+.janzz-stage-gradient {
+  background: linear-gradient(180deg, #27A0B4 0%, #177F9B 48%, #0C567B 100%);
+}
+
+/* Figma-inspired authorization & skill chip gradient */
+.janzz-chip-gradient {
+  background: linear-gradient(90deg, #43B6B5 0%, #65C8B9 100%);
+}
+
+/* Figma-inspired bottom dock */
+.janzz-dock-bg {
+  background: linear-gradient(180deg, #095277 0%, #074363 100%);
+}
+
+/* Subtle custom scrollbars for field canvas */
+.janzz-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.janzz-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.janzz-scroll::-webkit-scrollbar-thumb {
+  background: rgba(12, 86, 123, 0.18);
+  border-radius: 9999px;
+}
+.janzz-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(12, 86, 123, 0.32);
+}
+
+@keyframes ajFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+
+@keyframes ajPulseRing {
+  0% { transform: scale(0.94); opacity: 0.65; }
+  70% { transform: scale(1.22); opacity: 0; }
+  100% { transform: scale(1.25); opacity: 0; }
+}
+
+.aj-float {
+  animation: ajFloat 4.2s ease-in-out infinite;
+}
+
+.aj-pulse-ring {
+  animation: ajPulseRing 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aj-float,
+  .aj-pulse-ring {
+    animation: none !important;
+  }
+}

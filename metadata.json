@@ -1,0 +1,6 @@
+{
+  "name": "JANZZ · AJ Voice-Agent Onboarding",
+  "description": "Guided voice-and-text onboarding assistant (AJ) for tiered Profile and JANZZ job-search creation across CH, ID, and VN markets.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
