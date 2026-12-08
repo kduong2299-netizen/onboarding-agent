@@ -54,13 +54,21 @@ async function safeFetchJson<T>(url: string, options?: RequestInit): Promise<T> 
   try {
     parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
   } catch {
-    throw new Error('AJ service returned an unexpected response. Please tap Retry.');
+    if (resp.status === 404) {
+      throw new Error(
+        `API route ${url} returned 404. Redeploy with the /api serverless functions and verify GEMINI_API_KEY is set.`
+      );
+    }
+    if (resp.status === 413) {
+      throw new Error('Audio clip or CV file is too large (max ~4 MB). Please send a shorter clip.');
+    }
+    throw new Error(`AJ service returned an unexpected response (HTTP ${resp.status}). Please tap Retry.`);
   }
   if (!resp.ok) {
     const errMsg =
       parsed && typeof parsed.error === 'string' && parsed.error.trim()
         ? parsed.error
-        : `AJ request failed (${resp.status})`;
+        : `AJ request failed (HTTP ${resp.status})`;
     throw new Error(errMsg);
   }
   if (!parsed) {
