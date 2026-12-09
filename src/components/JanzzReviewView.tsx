@@ -22,7 +22,7 @@ import {
   getActiveJanzz,
   getImportedReviewCounts,
 } from '../utils/onboardingEngine';
-import { TierCheckmarks } from './MatchesAndDashboard';
+import { JourneyProgress } from './MatchesAndDashboard';
 
 interface JanzzReviewViewProps {
   state: OnboardingSessionState;
@@ -218,8 +218,8 @@ export const JanzzReviewView: React.FC<JanzzReviewViewProps> = ({
                 {generateJanzzTitle(janzz)}
               </h1>
               <div className="mt-2 flex flex-wrap items-center gap-4 text-white/90">
-                <TierCheckmarks label="Profile" tiers={state.profile.tierStatus} />
-                <TierCheckmarks label={`JANZZ #${janzz.index}`} tiers={janzz.tierStatus} />
+                <JourneyProgress label="Profile" tiers={state.profile.tierStatus} />
+                <JourneyProgress label={`JANZZ #${janzz.index}`} tiers={janzz.tierStatus} />
               </div>
             </div>
 
@@ -346,7 +346,7 @@ export const JanzzReviewView: React.FC<JanzzReviewViewProps> = ({
         {/* Essential JANZZ Information */}
         <section className="rounded-2xl border border-slate-200 bg-white p-6">
           <h2 className="font-display text-base font-bold text-slate-900">
-            Essential search details (Tier 1 priority)
+            Essential search details
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
             Employers and job matching rely on these confirmed essentials first.
@@ -369,12 +369,12 @@ export const JanzzReviewView: React.FC<JanzzReviewViewProps> = ({
 
           <section className="rounded-2xl border border-slate-200 bg-white p-6">
             <h2 className="font-display text-base font-bold text-slate-900">
-              Additional JANZZ details (Tiers 2 & 3)
+              Additional JANZZ details
             </h2>
             <div className="mt-4 space-y-3">
               {additionalJanzzKeys.filter((k) => Boolean(janzz.fields[k]?.value)).length === 0 ? (
                 <p className="text-xs text-slate-500">
-                  No optional Tier 2 or Tier 3 fields added yet. You can add them anytime.
+                  No optional additional fields added yet. You can add them anytime in the JANZZ form.
                 </p>
               ) : (
                 additionalJanzzKeys.map((k) => renderFieldRow('janzz', k))

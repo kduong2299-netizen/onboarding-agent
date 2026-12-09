@@ -178,7 +178,7 @@ export const JanzzFinishView: React.FC<JanzzFinishViewProps> = ({
             <AjMascot variant="avatar" mood={isGenerating ? 'thinking' : 'happy'} />
             <div className="flex-1">
               <p className="text-xs font-medium text-cyan-100">
-                JANZZ Finish · After Tier 3
+                JANZZ Finish · About me & Cover
               </p>
               <h1 className="mt-1 font-display text-2xl font-bold text-white">
                 Craft your About me & optional cover photo
@@ -257,7 +257,7 @@ export const JanzzFinishView: React.FC<JanzzFinishViewProps> = ({
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {confirmedFields.length === 0 ? (
                   <span className="text-xs text-slate-500">
-                    No confirmed fields yet — confirm Tier 1 details first.
+                    No confirmed fields yet — confirm your core essentials first.
                   </span>
                 ) : (
                   confirmedFields.map((src) => {

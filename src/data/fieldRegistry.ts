@@ -626,7 +626,7 @@ export const JOB_MATCH_CATALOG: JobMatchItem[] = [
     contractType: 'Internship / First job',
     salaryRange: 'VND 15M – 20M / mo',
     matchScore: 90,
-    reasons: ['Education qualification Tier 1 match', 'Immediate start'],
+    reasons: ['Education qualification match', 'Immediate start'],
     workPermitRequired: 'Authorized to work in Vietnam',
     postedAgo: '5 days ago',
   },

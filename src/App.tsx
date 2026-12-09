@@ -47,7 +47,6 @@ import {
   saveSession,
 } from './utils/onboardingEngine';
 import { ChapterScreen } from './components/ChapterScreen';
-import { ManualEditModal } from './components/ManualEditModal';
 import { DashboardView, MatchesView } from './components/MatchesAndDashboard';
 import { OnboardingWorkspace } from './components/OnboardingWorkspace';
 import { JanzzFinishView } from './components/JanzzFinishView';
@@ -223,10 +222,7 @@ export default function App() {
     "I'm based in Jakarta, looking for Registered Nurse",
     'Forklift driver in Zurich, permanent full-time',
   ]);
-  const [manualEditTarget, setManualEditTarget] = useState<{
-    journey: JourneyType;
-    key: FieldKey;
-  } | null>(null);
+  const [focusedFieldKey, setFocusedFieldKey] = useState<FieldKey | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<{
     type: 'field' | 'janzz';
     journey?: JourneyType;
@@ -490,7 +486,7 @@ export default function App() {
         'Forklift driver in Zurich, permanent full-time',
       ]);
     } else if (scenarioId === 'cv_imported' || scenarioId === 'imported_review') {
-      setSuggestedReplies(['Confirm my Tier 1 cards', 'Review Check this items']);
+      setSuggestedReplies(['Confirm my Profile essentials', 'Review Check this items']);
     } else if (scenarioId === 'mid_conversation') {
       setSuggestedReplies(['Swiss Citizen / Permit C + SUVA certified', 'Available as soon as possible']);
     } else {
@@ -605,9 +601,9 @@ export default function App() {
       setHasSavedResume(false);
       showToast(`Imported ${counts.totalImported} CV details for review`);
       pushAjMessage(
-        `Here's what I found in ${payload.fileName}: I drafted ${counts.totalImported} cards marked From CV (${counts.checkThisCount} flagged Check this). Let's confirm your Profile Tier 1 cards first before moving to JANZZ.`,
+        `Here's what I found in ${payload.fileName}: I drafted ${counts.totalImported} details marked From CV (${counts.checkThisCount} flagged Check this) in your form. Let's confirm your Profile essentials first before moving to JANZZ.`,
         'Nothing imported from your CV is confirmed automatically.',
-        ['Confirm my Profile Tier 1 cards', 'Jump to Check this items']
+        ['Confirm my Profile essentials', 'Jump to Check this items']
       );
     } catch (err: unknown) {
       setState((prev) => ({ ...prev, cvStatus: 'idle' }));
@@ -673,25 +669,25 @@ export default function App() {
     if (journey === 'profile' && tier === 1) {
       const drafts = Object.values(current.profile.fields).filter((f) => f && f.value && !f.confirmed);
       if (drafts.length > 0) {
-        openingText = `Thanks${targetName ? `, ${targetName}` : ''}! I drafted ${drafts.length} profile details from your CV — confirm or edit them on your Tier 1 cards.`;
-        helperText = 'Tap any card to open the bottom sheet and confirm manually.';
+        openingText = `Thanks${targetName ? `, ${targetName}` : ''}! I drafted ${drafts.length} profile details from your CV — confirm or edit them directly in your Profile form.`;
+        helperText = 'Tap Confirm or edit any input directly in the form.';
         replies = ['Let me review them'];
       } else {
         openingText =
-          "Let's set up your Profile essentials. Where are you based right now? Tap Name or Contact cards to verify in the bottom sheet.";
+          "Let's set up your Profile essentials. Where are you based right now? You can tell me by voice or fill in the Profile form anytime.";
         helperText = 'Your Profile stays reusable across every JANZZ job search.';
         replies = [`I'm based in ${MARKET_CONFIG[current.market].defaultCity}`];
       }
     } else if (journey === 'janzz' && tier === 1) {
       const drafts = Object.values(activeJanzz.fields).filter((f) => f && f.value && !f.confirmed);
       if (drafts.length > 0) {
-        openingText = `${targetName ? `${targetName}, ` : ''}I drafted your ${activeJanzz.fields.occupation?.value || 'role'} details from your CV. Review the cards marked From CV or Check this to confirm them.`;
+        openingText = `${targetName ? `${targetName}, ` : ''}I drafted your ${activeJanzz.fields.occupation?.value || 'role'} details from your CV. Review the fields marked From CV or Check this in the form to confirm them.`;
         helperText = 'Only confirmed fields count toward matching and About me.';
         replies = ['Available as soon as possible'];
       } else {
         openingText =
           'What kind of work are you looking for, where would you like to work, and what contract type fits you best?';
-        helperText = 'Speak naturally — AJ captures multiple details into your cards in one turn.';
+        helperText = 'Speak naturally or fill in the JANZZ form directly — both stay in sync.';
         replies = [
           current.market === 'CH'
             ? 'Forklift driver in Zurich, permanent full-time'
@@ -701,7 +697,7 @@ export default function App() {
         ];
       }
     } else {
-      openingText = `Let's refine ${journey === 'profile' ? 'Profile' : 'JANZZ'} Tier ${tier}. Tell me anything you'd like to add, or tap any card to fill manually.`;
+      openingText = `Let's refine your ${journey === 'profile' ? 'Profile' : 'JANZZ'} details. Tell me anything you'd like to add, or edit directly in the form.`;
       replies = ['Skip optional items for now'];
     }
 
@@ -821,7 +817,7 @@ export default function App() {
           source: 'voice',
           confidence: ext.confidence,
           confirmed: false,
-          forceTypingReason: 'Tap this card to verify or edit in the bottom sheet.',
+          forceTypingReason: 'Review and edit this spelling directly in the form.',
         });
         syncedKeys.push(reg.key);
         continue;
@@ -993,7 +989,7 @@ export default function App() {
     stopSpeech();
     setApiError(null);
     setIsAgentBusy(true);
-    setBusyStageLabel('AJ is updating your cards...');
+    setBusyStageLabel('AJ is updating your form...');
     setAjMood('thinking');
 
     const userTurnId = `usr-${Date.now()}`;
@@ -1113,15 +1109,15 @@ export default function App() {
     }
   };
 
-  // Manual edit save (Bottom Sheet)
-  const handleSaveManualEdit = (
+  // Direct inline Form field save
+  const handleSaveField = (
+    journey: JourneyType,
     key: FieldKey,
     value: string,
     items?: string[],
     meta?: FieldEntry['meta']
   ) => {
     const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
-    const journey = manualEditTarget?.journey || reg.journey;
 
     let flaggedMinor = false;
     let derived50Plus = false;
@@ -1142,6 +1138,7 @@ export default function App() {
         confirmed: !flaggedMinor,
         flaggedMinorReview: flaggedMinor,
         checkReason: undefined,
+        forceTypingReason: undefined,
         meta,
       });
 
@@ -1161,8 +1158,20 @@ export default function App() {
     });
 
     markFieldsSynced([key]);
-    showToast(`Saved & confirmed ${reg.label}`);
-    setManualEditTarget(null);
+    showToast(`Saved ${reg.label}`);
+  };
+
+  const openFieldInForm = (journey: JourneyType, key: FieldKey) => {
+    const reg = FIELD_REGISTRY.find((r) => r.key === key);
+    const targetTier: TierNumber = reg?.defaultTier || 1;
+    setState((prev) => ({
+      ...prev,
+      activeScreen: 'workspace',
+      activeJourney: journey,
+      activeTier: targetTier,
+      listeningTargetKey: key,
+    }));
+    setFocusedFieldKey(key);
   };
 
   const executeConfirmedRemoval = () => {
@@ -1250,21 +1259,21 @@ export default function App() {
         confirmed: cur?.confirmed || false,
         failureCount: failures,
         forceTypingReason:
-          failures >= 2 ? 'Tap this card to fill manually in the bottom sheet.' : undefined,
+          failures >= 2 ? 'Edit this field directly in the form.' : undefined,
       })
     );
 
     if (failures >= 2) {
       setState((prev) => ({ ...prev, inputPanelMode: 'type' }));
-      setManualEditTarget({ journey: reg.journey, key });
+      setFocusedFieldKey(key);
       pushAjMessage(
-        `Let’s fill ${reg.label.toLowerCase()} cleanly in the bottom sheet or type below so we get it right on the first try.`,
-        'Switched gracefully to text fallback after speech recognition issues.'
+        `Let’s fill ${reg.label.toLowerCase()} directly in the form or type below so we get it right on the first try.`,
+        'Switched gracefully to form & text fallback after speech recognition issues.'
       );
     } else {
       setState((prev) => ({ ...prev, inputPanelMode: 'type' }));
       pushAjMessage(
-        `I didn’t catch ${reg.label.toLowerCase()} clearly — feel free to repeat by voice or type right below.`
+        `I didn’t catch ${reg.label.toLowerCase()} clearly — feel free to repeat by voice, type below, or edit in the form.`
       );
     }
   };
@@ -1462,9 +1471,12 @@ export default function App() {
           cvError={cvError}
           actionToast={actionToast}
           justUpdatedKeys={justUpdatedKeys}
+          focusedFieldKey={focusedFieldKey}
           suggestedReplies={suggestedReplies}
           hasSavedResume={hasSavedResume && Boolean(savedSession)}
           activeScenarioId={activeScenarioId}
+          onClearFocusedField={() => setFocusedFieldKey(null)}
+          onFocusFormField={(journey, key) => openFieldInForm(journey, key)}
           onSelectScenario={handleSelectScenario}
           onResumeSavedSession={(simulate8h) => {
             if (!savedSession) return;
@@ -1544,40 +1556,32 @@ export default function App() {
             setState((prev) => ({ ...prev, mode }));
             showToast(
               mode === 'fill_myself'
-                ? 'Manual edit mode — tap any card to fill directly.'
+                ? 'Form edit focus — edit any field directly.'
                 : 'Talk with AJ mode active.'
             );
           }}
-          onSwitchJourneyTier={(journey, tier) => {
+          onSwitchJourney={(journey) => {
             setState((prev) => {
               const activeJ = getActiveJanzz(prev);
-              const nextUnfilled = getNextUnfilledFields(journey, tier, prev, activeJ) as FieldKey[];
+              const nextUnfilled = getNextUnfilledFields(journey, 1, prev, activeJ) as FieldKey[];
               return recomputeTierStatuses({
                 ...prev,
                 activeJourney: journey,
-                activeTier: tier,
+                activeTier: 1,
                 listeningTargetKey: nextUnfilled[0] || null,
               });
             });
           }}
-          onFocusTarget={(key) => {
-            const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
-            if (reg.typedOnly || reg.sensitivePrivate) {
-              setManualEditTarget({ journey: reg.journey, key });
-              return;
-            }
-            setState((prev) => ({ ...prev, listeningTargetKey: key }));
-            pushAjMessage(reg.purposePrompt);
-          }}
-          onConfirmDraft={(key) => {
+          onSaveField={handleSaveField}
+          onConfirmDraft={(journey, key) => {
             const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
             const cur =
-              reg.journey === 'profile'
+              journey === 'profile'
                 ? state.profile.fields[key]
                 : getActiveJanzz(state).fields[key];
             if (!cur) return;
             setState((prev) =>
-              applyFieldUpdate(prev, reg.journey, key, {
+              applyFieldUpdate(prev, journey, key, {
                 ...cur,
                 status: 'confirmed',
                 confirmed: true,
@@ -1588,57 +1592,25 @@ export default function App() {
             markFieldsSynced([key]);
             showToast(`Confirmed ${reg.label}`);
           }}
-          onQuickSaveTyped={(key, val) => {
-            const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
-            setState((prev) =>
-              applyFieldUpdate(prev, reg.journey, key, {
-                key,
-                value: val,
-                status: 'confirmed',
-                source: 'typed',
-                confidence: 1,
-                confirmed: true,
-              })
-            );
-            markFieldsSynced([key]);
-            showToast(`Saved ${reg.label}`);
-          }}
-          onParkField={(key) => {
-            const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
-            setState((prev) =>
-              applyFieldUpdate(prev, reg.journey, key, {
-                key,
-                value: '',
-                status: 'parked',
-                confirmed: false,
-                parkedAt: Date.now(),
-              })
-            );
-            showToast(`Saved ${reg.label} for later`);
-          }}
-          onOpenManualEdit={(key) => {
-            const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
-            setManualEditTarget({ journey: reg.journey, key });
-          }}
-          onRequestRemoveValue={(key, itemText) => {
+          onRequestRemoveValue={(journey, key, itemText) => {
             const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
             setPendingRemoval({
               type: 'field',
-              journey: reg.journey,
+              journey,
               key,
               itemText,
               label: itemText || reg.label,
             });
           }}
-          onAttachMockFile={(key, label) => {
+          onAttachMockFile={(journey, key, label) => {
             const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
             const cur =
-              reg.journey === 'profile'
+              journey === 'profile'
                 ? state.profile.fields[key]
                 : getActiveJanzz(state).fields[key];
             const prevAtt = cur?.meta?.attachments || [];
             setState((prev) =>
-              applyFieldUpdate(prev, reg.journey, key, {
+              applyFieldUpdate(prev, journey, key, {
                 key,
                 value: cur?.value || label,
                 items: cur?.items,
@@ -1654,10 +1626,10 @@ export default function App() {
             markFieldsSynced([key]);
             showToast(`Attached ${label}`);
           }}
-          onChooseSensitivePreferNot={(key) => {
+          onChooseSensitivePreferNot={(journey, key) => {
             const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
             setState((prev) =>
-              applyFieldUpdate(prev, reg.journey, key, {
+              applyFieldUpdate(prev, journey, key, {
                 key,
                 value: 'Prefer not to say',
                 status: 'confirmed',
@@ -1732,24 +1704,23 @@ export default function App() {
                 activeTier: 2,
               }));
               pushAjMessage(
-                'Great — let’s add Tier 2 details like your nationality, education level, or portfolio links.'
+                'Great — I expanded Additional Profile details in your form so you can add your nationality, education level, or links.'
               );
             } else if (choice === 'continue') {
-              // Enforce Tier 1 verification before proceeding to JANZZ
-              const unconfirmedT1 = (['profileName', 'fullName', 'residence', 'contact'] as FieldKey[]).find(
+              // Enforce Profile essentials verification before proceeding to JANZZ
+              const unconfirmedEssential = (
+                ['profileName', 'fullName', 'residence', 'contact'] as FieldKey[]
+              ).find(
                 (k) => !state.profile.fields[k]?.confirmed || !state.profile.fields[k]?.value?.trim()
               );
-              if (unconfirmedT1) {
-                const label = FIELD_REGISTRY.find((r) => r.key === unconfirmedT1)?.label || 'Tier 1 card';
-                setState((prev) => ({
-                  ...prev,
-                  activeJourney: 'profile',
-                  activeTier: 1,
-                  listeningTargetKey: unconfirmedT1,
-                }));
+              if (unconfirmedEssential) {
+                const label =
+                  FIELD_REGISTRY.find((r) => r.key === unconfirmedEssential)?.label ||
+                  'Profile essential';
+                openFieldInForm('profile', unconfirmedEssential);
                 showToast(`Please confirm ${label} before continuing to JANZZ`);
                 pushAjMessage(
-                  `Let's finish confirming your Profile Tier 1 essentials first — tap Confirm or Edit on ${label}.`,
+                  `Let's finish confirming your Profile essentials first — check and confirm ${label} in your form.`,
                   'Imported CV values stay unconfirmed until you verify them.'
                 );
                 return;
@@ -1796,20 +1767,6 @@ export default function App() {
                 ),
                 activeScreen: 'paused',
               }));
-            }
-          }}
-          onAnswerExtrasGate={(choice) => {
-            if (choice === 'accepted') {
-              setState((prev) => ({ ...prev, activeTier: 3 }));
-              pushAjMessage(
-                'Tier 3 is open — add achievements, earlier jobs, or move forward to JANZZ Finish & About me anytime.'
-              );
-            } else {
-              if (state.activeJourney === 'profile') {
-                setState((prev) => ({ ...prev, activeScreen: 'chapter_janzz_key' }));
-              } else {
-                openFinishStepForJanzz();
-              }
             }
           }}
           onOpenFinishStep={() => openFinishStepForJanzz()}
@@ -1883,7 +1840,7 @@ export default function App() {
               ),
             }));
           }}
-          onEditField={(journey, key) => setManualEditTarget({ journey, key })}
+          onEditField={(journey, key) => openFieldInForm(journey, key)}
           onBackToWorkspace={() =>
             setState((prev) => ({
               ...prev,
@@ -1916,7 +1873,7 @@ export default function App() {
       {state.activeScreen === 'janzz_review' && (
         <JanzzReviewView
           state={state}
-          onEditField={(journey, key) => setManualEditTarget({ journey, key })}
+          onEditField={(journey, key) => openFieldInForm(journey, key)}
           onEditFinishStep={() => openFinishStepForJanzz()}
           onPublishJanzz={() => {
             setState((prev) => ({
@@ -2081,22 +2038,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Manual Edit Bottom Sheet */}
-      {manualEditTarget && (
-        <ManualEditModal
-          fieldKey={manualEditTarget.key}
-          entry={
-            manualEditTarget.journey === 'profile'
-              ? state.profile.fields[manualEditTarget.key]
-              : activeJanzz.fields[manualEditTarget.key]
-          }
-          market={state.market}
-          residenceValue={state.profile.fields.residence?.value}
-          onSave={handleSaveManualEdit}
-          onClose={() => setManualEditTarget(null)}
-        />
-      )}
-
       {/* Confirm Card for EVERY Removal */}
       {pendingRemoval && (
         <div
@@ -2110,7 +2051,7 @@ export default function App() {
               Remove “{pendingRemoval.label}”?
             </h2>
             <p className="mt-2 text-sm text-slate-600">
-              This will clear it from your {pendingRemoval.type === 'janzz' ? 'saved job searches' : 'field card'}. You can always add it again later.
+              This will clear it from your {pendingRemoval.type === 'janzz' ? 'saved job searches' : 'form'}. You can always add it again later.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button

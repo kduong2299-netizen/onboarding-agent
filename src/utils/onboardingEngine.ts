@@ -148,6 +148,14 @@ export function getFieldsForJourneyTier(
   ).sort((a, b) => a.groupOrder - b.groupOrder);
 }
 
+export type FormSectionKey = 'essentials' | 'more' | 'background';
+
+export function getFormSectionForTier(tier: TierNumber): FormSectionKey {
+  if (tier === 1) return 'essentials';
+  if (tier === 2) return 'more';
+  return 'background';
+}
+
 export function isTierComplete(
   journey: JourneyType,
   tier: TierNumber,
@@ -425,14 +433,14 @@ export function buildResumeGreeting(state: OnboardingSessionState): {
       headline: `Good to see you again, ${name}`,
       subline:
         'We left off midway through your Profile essentials. Everything you shared is safely saved.',
-      ctaLabel: 'Continue Profile Tier 1',
+      ctaLabel: 'Continue Profile form',
     };
   }
   if (state.activeJourney === 'janzz' && !isTierComplete('janzz', 1, state, janzz)) {
     return {
       headline: `Welcome back, ${name}`,
       subline: `Pick up right where you paused on JANZZ #${janzz.index} core search.`,
-      ctaLabel: 'Continue JANZZ Tier 1',
+      ctaLabel: 'Continue JANZZ form',
     };
   }
   return {
@@ -598,7 +606,7 @@ export const PROTOTYPE_SCENARIOS: Array<{
   { id: 'mic_denied', label: '6. Mic denied / text fallback', group: 'Voice' },
   { id: 'mid_conversation', label: '7. Mid-conversation', group: 'Journeys' },
   { id: 'pending_dp', label: '8. Pending decision point', group: 'Journeys' },
-  { id: 'tier_complete', label: '9. Tier completion', group: 'Journeys' },
+  { id: 'tier_complete', label: '9. Essentials complete', group: 'Journeys' },
   { id: 'about_me_edit', label: '10. About me Finish step', group: 'Finish & Publish' },
   { id: 'pending_finishing', label: '11. Pending finishing touches', group: 'Finish & Publish' },
   { id: 'draft_janzz', label: '12. Draft JANZZ review', group: 'Finish & Publish' },
@@ -911,8 +919,8 @@ export function createScenarioSession(scenarioId: PrototypeScenarioId): Onboardi
       {
         id: 'aj-2',
         speaker: 'aj',
-        text: 'Got it — I added Forklift Driver, 5 years experience, and Zurich & Winterthur, plus opened Vehicle licenses in Tier 1. Do you have a Swiss work permit and SUVA forklift certificate?',
-        helperText: 'Notice how AJ updates your JANZZ Tier 1 cards automatically as you talk.',
+        text: 'Got it — I added Forklift Driver, 5 years experience, and Zurich & Winterthur, plus opened Vehicle licenses in your form. Do you have a Swiss work permit and SUVA forklift certificate?',
+        helperText: 'Notice how AJ updates your JANZZ form automatically as you talk.',
         timestamp: Date.now(),
       },
     ];
@@ -931,7 +939,7 @@ export function createScenarioSession(scenarioId: PrototypeScenarioId): Onboardi
         {
           id: 'aj-dp1',
           speaker: 'aj',
-          text: 'Your Profile Tier 1 essentials are all confirmed! Would you like to add more Profile details (Tier 2) or jump straight into your JANZZ search?',
+          text: 'Your Profile essentials are all confirmed! Would you like to add more Profile details or jump straight into your JANZZ search?',
           timestamp: Date.now(),
         },
       ];
@@ -944,7 +952,7 @@ export function createScenarioSession(scenarioId: PrototypeScenarioId): Onboardi
         {
           id: 'aj-tier1-done',
           speaker: 'aj',
-          text: 'Tier 1 is complete for both your Profile and JANZZ #1! You can view matches right now, add Tier 2 details, or head to Finish & About me.',
+          text: 'Essentials are complete for both your Profile and JANZZ #1! You can view matches right now, add more details, or head to Finish & About me.',
           timestamp: Date.now(),
         },
       ];

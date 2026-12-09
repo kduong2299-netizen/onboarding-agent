@@ -27,29 +27,33 @@ import {
 } from '../utils/onboardingEngine';
 import { AjMascot } from './AjMascot';
 
-export const TierCheckmarks: React.FC<{
+export const JourneyProgress: React.FC<{
   label: string;
   tiers: TierProgress;
 }> = ({ label, tiers }) => {
+  const milestones: Array<{ key: TierNumber; text: string }> = [
+    { key: 1, text: 'Essentials' },
+    { key: 2, text: 'Details' },
+  ];
   return (
-    <div className="flex items-center gap-2 text-xs">
+    <div className="flex items-center gap-2.5 text-xs">
       <span className="font-semibold text-current">{label}</span>
-      <div className="flex items-center gap-1.5">
-        {([1, 2, 3] as TierNumber[]).map((t) => {
-          const status = tiers[t];
+      <div className="flex items-center gap-2">
+        {milestones.map(({ key, text }) => {
+          const status = tiers[key];
           return (
             <span
-              key={t}
-              className="inline-flex items-center gap-1 font-mono tabular-nums opacity-90"
+              key={key}
+              className="inline-flex items-center gap-1 opacity-90"
             >
               {status === 'done' ? (
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
               ) : status === 'active' ? (
-                <Clock className="h-3.5 w-3.5 text-cyan-200" />
+                <Clock className="h-3.5 w-3.5 text-[#36A8B8]" />
               ) : (
                 <Circle className="h-3.5 w-3.5 opacity-45" />
               )}
-              <span>T{t}</span>
+              <span>{text}</span>
             </span>
           );
         })}
@@ -289,7 +293,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
               onClick={onBackToJanzz}
               className="mt-4 min-h-[44px] cursor-pointer rounded-lg bg-[#177F9B] px-5 text-sm font-semibold text-white"
             >
-              Complete & confirm Tier 1
+              Complete & confirm essentials
             </button>
           </div>
         ) : (
@@ -330,7 +334,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
                     onClick={onBackToJanzz}
                     className="cursor-pointer font-semibold text-[#177F9B] hover:underline"
                   >
-                    Sharpen with Tier 2 details
+                    Sharpen with more details
                   </button>
                 </div>
               </article>
@@ -345,7 +349,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
             description="Create a second job search (for a different role, contract, or city). AJ reuses your languages, work permit, and education so it takes half the questions."
             effortText="~1–2 min with reuse"
             primaryLabel="Start JANZZ #2 (with reuse)"
-            secondaryLabel="Refine current JANZZ Tier 2"
+            secondaryLabel="Add more JANZZ details"
             laterLabel="Later"
             onPrimary={onCreateSecondJanzz}
             onSecondary={onBackToJanzz}
@@ -454,7 +458,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {state.profile.fields.residence?.value || 'Location pending'}
                 </p>
                 <div className="mt-2 text-slate-700">
-                  <TierCheckmarks label="Profile tiers:" tiers={state.profile.tierStatus} />
+                  <JourneyProgress label="Profile:" tiers={state.profile.tierStatus} />
                 </div>
               </div>
             </div>
@@ -465,21 +469,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onClick={() => onEditProfile(1)}
                 className="min-h-[40px] cursor-pointer rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                Tier 1 Essentials
+                Core Essentials
               </button>
               <button
                 type="button"
                 onClick={() => onEditProfile(2)}
                 className="min-h-[40px] cursor-pointer rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                Tier 2 Details
+                More Details
               </button>
               <button
                 type="button"
                 onClick={() => onEditProfile(3)}
                 className="min-h-[40px] cursor-pointer rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                Tier 3 & Private
+                Background & Private
               </button>
             </div>
           </div>
@@ -553,7 +557,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </p>
 
                     <div className="mt-3 text-slate-700">
-                      <TierCheckmarks label="JANZZ tiers:" tiers={j.tierStatus} />
+                      <JourneyProgress label="JANZZ:" tiers={j.tierStatus} />
                     </div>
                   </div>
 
@@ -564,7 +568,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         onClick={() => onEditJanzz(j.id, 1)}
                         className="flex min-h-[38px] cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                       >
-                        <span>Continue with AJ</span>
+                        <span>Edit form / Talk</span>
                         <ArrowRight className="h-3.5 w-3.5" />
                       </button>
                       <button
@@ -581,7 +585,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       disabled={!minimumViableMet}
                       className="min-h-[38px] cursor-pointer rounded-lg bg-[#177F9B] px-3.5 text-xs font-semibold text-white hover:bg-[#116880] disabled:cursor-not-allowed disabled:opacity-45"
                     >
-                      {minimumViableMet ? `View ${matches.length} matches` : 'Tier 1 needed'}
+                      {minimumViableMet ? `View ${matches.length} matches` : 'Essentials needed'}
                     </button>
                   </div>
                 </div>

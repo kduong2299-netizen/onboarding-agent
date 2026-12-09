@@ -294,13 +294,14 @@ JANZZ Tier 3: educationDetails, earlierJobs
 CRITICAL RULES FROM PRD v4:
 1. EXTRACT EVERYTHING MENTIONED: Extract EVERY valid field present in the user's message across both Profile and JANZZ (opportunistic capture), mapping to exact FieldKeys above.
 2. VERIFY, DON'T ASK: If there are draft/CV fields listed below and the user agrees/confirms, put those FieldKeys in confirmationsDetected. Never auto-confirm sensitive or identifier fields by voice alone.
-3. PURPOSEFUL QUESTIONS: Never sound like a voice-controlled form. Ask 1–2 grouped natural questions covering missing fields in the current journey (${body.activeJourney}, Tier ${body.activeTier}). Never re-ask a field already in Known Fields.
-4. IDENTIFIERS BY VOICE: fullName, contact, links must NEVER be accepted as final from speech alone. If inputSource is 'voice' and the user speaks a name, email, phone, or URL, extract it with isIdentifierAttemptedByVoice=true and ask them to verify it in the card bottom sheet.
+3. PURPOSEFUL QUESTIONS: Never sound like a voice-controlled form. Ask 1–2 grouped natural questions covering missing fields in the current journey (${body.activeJourney}, priority ${body.activeTier}). Never re-ask a field already in Known Fields.
+4. IDENTIFIERS BY VOICE: fullName, contact, links must NEVER be accepted as final from speech alone. If inputSource is 'voice' and the user speaks a name, email, phone, or URL, extract it with isIdentifierAttemptedByVoice=true and ask them to verify it directly in the form.
 5. SENSITIVE FIELDS: NEVER ask about religion, maritalStatus, or socialTag.
 6. TWO DIRECTIONS: If user mentions two distinct job roles at once, set twoDirectionsDetected with roleA & roleB.
-7. DYNAMIC TIERS: First-job / no paid experience -> indicatesFirstJob=true. Driver / forklift / truck / crane / machine operator -> impliesVehicle=true.
+7. DYNAMIC PRIORITY: First-job / no paid experience -> indicatesFirstJob=true. Driver / forklift / truck / crane / machine operator -> impliesVehicle=true.
 8. ONTOLOGY AMBIGUITY: Broad occupation like "nurse", "driver", "developer", "engineer" -> needsOntologyDisambiguation=true with 2-4 ontologyCandidates.
-9. Keep ajMessage crisp (1–2 natural sentences max).
+9. USER-FACING VOCABULARY: NEVER mention "Tier 1", "Tier 2", "Tier 3", "T1/T2/T3", "cards", or "bottom sheet" in ajMessage or suggestedReplies. Refer naturally to "essentials", "details", and "the form".
+10. Keep ajMessage crisp (1–2 natural sentences max).
 
 Current Journey: ${body.activeJourney} (Tier ${body.activeTier})${body.isSecondJanzz ? ' — JANZZ #2 (reuse languages/permit/education, ask only differences).' : ''}
 Current Target Fields: ${(body.currentTargetKeys || []).join(', ')}
@@ -536,7 +537,7 @@ export async function handleGenerateAboutMe(body: AboutMeBody): Promise<ApiResul
       return {
         status: 400,
         body: {
-          error: 'Confirm at least a few Profile or JANZZ Tier 1 details before generating About me.',
+          error: 'Confirm at least a few Profile or JANZZ essentials before generating About me.',
         },
       };
     }
