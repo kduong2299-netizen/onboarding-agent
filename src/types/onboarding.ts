@@ -239,7 +239,8 @@ export type PrototypeScenarioId =
   | 'about_me_edit'
   | 'pending_finishing'
   | 'draft_janzz'
-  | 'published_janzz';
+  | 'published_janzz'
+  | 'simulate_8h_return';
 
 export interface OnboardingSessionState {
   sessionId: string;

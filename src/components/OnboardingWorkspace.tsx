@@ -4,7 +4,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronLeft,
   ChevronUp,
   ClipboardList,
   FileText,
@@ -15,11 +14,13 @@ import {
   List,
   Loader2,
   Lock,
+  Menu,
   Mic,
   MicOff,
   Monitor,
   PauseCircle,
   Plus,
+  RotateCcw,
   Send,
   ShieldCheck,
   SkipBack,
@@ -33,7 +34,6 @@ import {
 } from 'lucide-react';
 import {
   FIELD_REGISTRY,
-  MARKET_CONFIG,
   UI_COPY,
 } from '../data/fieldRegistry';
 import {
@@ -79,9 +79,16 @@ interface OnboardingWorkspaceProps {
   actionToast: string | null;
   justUpdatedKeys: FieldKey[];
   focusedFieldKey: FieldKey | null;
-  suggestedReplies: string[];
+  mobilePreview: boolean;
+  isMobileSheetMode: boolean;
+  mobileTab: 'voice' | 'form';
   hasSavedResume: boolean;
   activeScenarioId: PrototypeScenarioId;
+  onSetMobilePreview: (mobile: boolean) => void;
+  onSetMobileTab: (tab: 'voice' | 'form') => void;
+  onOpenNavMenu: () => void;
+  onResetToNew: () => void;
+  onOpenMobileSheet: (journey: JourneyType, key: FieldKey) => void;
   onClearFocusedField: () => void;
   onFocusFormField: (journey: JourneyType, key: FieldKey) => void;
   onSelectScenario: (id: PrototypeScenarioId) => void;
@@ -96,7 +103,6 @@ interface OnboardingWorkspaceProps {
   onMicPermissionChange: (perm: OnboardingSessionState['micPermission']) => void;
   onUploadCvFile: (file: File) => void;
   onPasteCvText: (text: string) => void;
-  onUseSampleCv: () => void;
   onToggleTts: () => void;
   onBargeIn: () => void;
   onSendUserTurn: (text: string, source: 'voice' | 'typed') => void;
@@ -117,9 +123,6 @@ interface OnboardingWorkspaceProps {
   onSelectOntologyChip: (opt: OntologyChipOption | { id: string; label: string }) => void;
   onKeepRawOntology: () => void;
   onRejectOntology: () => void;
-  onAcceptSplitJanzz: () => void;
-  onDismissSplitJanzz: () => void;
-  onRespondSocialTag: (accept: boolean) => void;
   onAnswerDp1: (choice: 'detail' | 'continue' | 'later') => void;
   onAnswerDp2: (choice: 'detail' | 'matches' | 'later') => void;
   onOpenFinishStep: () => void;
@@ -128,7 +131,6 @@ interface OnboardingWorkspaceProps {
   onAddJanzz: () => void;
   onPauseAndSave: () => void;
   onOpenDashboard: () => void;
-  onRecordAsrFailure: () => void;
 }
 
 interface SpeechRecognitionLike {
@@ -155,9 +157,16 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   actionToast,
   justUpdatedKeys,
   focusedFieldKey,
-  suggestedReplies,
+  mobilePreview,
+  isMobileSheetMode,
+  mobileTab,
   hasSavedResume,
   activeScenarioId,
+  onSetMobilePreview,
+  onSetMobileTab,
+  onOpenNavMenu,
+  onResetToNew,
+  onOpenMobileSheet,
   onClearFocusedField,
   onFocusFormField,
   onSelectScenario,
@@ -172,7 +181,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   onMicPermissionChange,
   onUploadCvFile,
   onPasteCvText,
-  onUseSampleCv,
   onToggleTts,
   onBargeIn,
   onSendUserTurn,
@@ -187,9 +195,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   onSelectOntologyChip,
   onKeepRawOntology,
   onRejectOntology,
-  onAcceptSplitJanzz,
-  onDismissSplitJanzz,
-  onRespondSocialTag,
   onAnswerDp1,
   onAnswerDp2,
   onOpenFinishStep,
@@ -198,7 +203,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   onAddJanzz,
   onPauseAndSave,
   onOpenDashboard,
-  onRecordAsrFailure,
 }) => {
   const [textInput, setTextInput] = useState('');
   const [isRecording, setIsRecording] = useState(false);
@@ -206,8 +210,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   const [micLevel, setMicLevel] = useState(0);
   const [liveTranscript, setLiveTranscript] = useState('');
   const [micNote, setMicNote] = useState<string | null>(null);
-  const [mobilePreview, setMobilePreview] = useState(false);
-  const [mobileTab, setMobileTab] = useState<'voice' | 'form'>('voice');
   const [showOverviewDrawer, setShowOverviewDrawer] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [showLanguageMenu, setShowLanguageMenu] = useState(false);
@@ -255,12 +257,12 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
     }
   }, [state.inputPanelMode]);
 
-  // If a specific field is focused (e.g. clicking Edit from Review/Finish or jumping to Check this), ensure mobile tab switches to Form
+  // If a specific field is focused (e.g. clicking Edit from Review/Finish or jumping to Check this), ensure mobile tab switches to Form on desktop-split/non-sheet
   useEffect(() => {
-    if (focusedFieldKey) {
-      setMobileTab('form');
+    if (focusedFieldKey && !isMobileSheetMode) {
+      onSetMobileTab('form');
     }
-  }, [focusedFieldKey]);
+  }, [focusedFieldKey, isMobileSheetMode, onSetMobileTab]);
 
   const cleanupAudioHardware = () => {
     if (rafRef.current) {
@@ -548,12 +550,12 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
         onFocusFormField(reg.journey, reg.key);
       }
     }
-    setMobileTab('form');
+    onSetMobileTab('form');
   };
 
   const openFormDirectly = () => {
     onChangeMode('fill_myself');
-    setMobileTab('form');
+    onSetMobileTab('form');
   };
 
   const effectiveMood = isRecording
@@ -584,15 +586,15 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
       {/* Top Navigation Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:px-6">
-          {/* Left: Brand + Journey Context + Visible Language Selector */}
+          {/* Left: Hamburger Menu + Brand + Journey Context + Visible Language Selector */}
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
-              onClick={onOpenDashboard}
+              onClick={onOpenNavMenu}
               className="flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 active:scale-95"
-              aria-label="Open Dashboard"
+              aria-label="Open navigation menu"
             >
-              <ChevronLeft className="h-5 w-5" />
+              <Menu className="h-5 w-5" />
             </button>
             <span className="font-display text-base font-bold text-[#0C587C] whitespace-nowrap shrink-0">
               JANZZ
@@ -754,7 +756,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
             <div className="hidden lg:flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
               <button
                 type="button"
-                onClick={() => setMobilePreview(false)}
+                onClick={() => onSetMobilePreview(false)}
                 className={`flex h-8 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors ${
                   !mobilePreview ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
                 }`}
@@ -764,7 +766,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setMobilePreview(true)}
+                onClick={() => onSetMobilePreview(true)}
                 className={`flex h-8 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors ${
                   mobilePreview ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
                 }`}
@@ -773,6 +775,17 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                 <span>Mobile</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={onResetToNew}
+              className="flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-all hover:border-[#36A8B8] hover:bg-slate-50 whitespace-nowrap shrink-0"
+              aria-label="Reset to new session"
+              title="Reset to new session"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-[#177F9B]" />
+              <span className="hidden sm:inline">Reset</span>
+            </button>
 
             <button
               type="button"
@@ -814,7 +827,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
               type="button"
               onClick={() => {
                 onChangeMode('talk');
-                setMobileTab('voice');
+                onSetMobileTab('voice');
               }}
               className={`flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-md text-xs font-semibold transition-all ${
                 mobileTab === 'voice'
@@ -827,7 +840,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setMobileTab('form')}
+              onClick={() => onSetMobileTab('form')}
               className={`flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-md text-xs font-semibold transition-all ${
                 mobileTab === 'form'
                   ? 'bg-white text-[#0C587C] shadow-xs'
@@ -885,13 +898,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                       className="min-h-[34px] cursor-pointer rounded-lg bg-white px-3 text-xs font-bold text-[#0C587C]"
                     >
                       Resume session
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onResumeSavedSession(true)}
-                      className="min-h-[34px] cursor-pointer rounded-lg border border-white/30 px-2.5 text-xs font-medium text-white"
-                    >
-                      Simulate 8h return
                     </button>
                     <button
                       type="button"
@@ -1116,14 +1122,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                         </button>
                       </div>
                     )}
-
-                    <button
-                      type="button"
-                      onClick={onUseSampleCv}
-                      className="w-full cursor-pointer text-left text-[11px] font-medium text-cyan-100 underline-offset-2 hover:text-white hover:underline"
-                    >
-                      Try realistic {MARKET_CONFIG[state.market].name} sample CV ({MARKET_CONFIG[state.market].sampleCvLabel})
-                    </button>
                   </div>
                 )}
               </div>
@@ -1230,7 +1228,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                 </div>
               )}
 
-              {/* Ontology Disambiguation Chips */}
+              {/* Ontology Disambiguation Chips (shown only when broad occupation is spoken) */}
               {state.ontologyPrompt && (
                 <div className="rounded-xl border border-white/30 bg-[#0A4A6B]/85 p-3.5">
                   <p className="text-xs font-semibold text-cyan-100">
@@ -1267,76 +1265,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                       None of these
                     </button>
                   </div>
-                </div>
-              )}
-
-              {/* Two-Directions Split Proposal */}
-              {state.splitProposal && (
-                <div className="rounded-xl border border-white/30 bg-[#0A4A6B]/85 p-3.5">
-                  <p className="text-xs font-bold text-white">Two job directions detected</p>
-                  <p className="mt-1 text-xs text-white/85">
-                    Keep <strong>{state.splitProposal.roleA}</strong> here and open a second JANZZ for{' '}
-                    <strong>{state.splitProposal.roleB}</strong>?
-                  </p>
-                  <div className="mt-2.5 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={onAcceptSplitJanzz}
-                      className="min-h-[38px] cursor-pointer rounded-lg bg-white px-3 text-xs font-bold text-[#0C587C]"
-                    >
-                      Split into 2 JANZZs
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onDismissSplitJanzz}
-                      className="min-h-[38px] cursor-pointer rounded-lg border border-white/30 px-3 text-xs font-medium text-white"
-                    >
-                      Keep combined
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Derived Social Tag Confirmation Card */}
-              {state.socialTagProposal && (
-                <div className="rounded-xl border border-white/30 bg-[#0A4A6B]/85 p-3.5">
-                  <p className="text-xs font-bold text-white">
-                    Optional · private tag suggestion: {state.socialTagProposal.tag}
-                  </p>
-                  <p className="mt-1 text-xs text-white/85">{state.socialTagProposal.reason}</p>
-                  <div className="mt-2.5 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onRespondSocialTag(true)}
-                      className="min-h-[38px] cursor-pointer rounded-lg bg-white px-3 text-xs font-bold text-[#0C587C]"
-                    >
-                      Apply tag
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRespondSocialTag(false)}
-                      className="min-h-[38px] cursor-pointer rounded-lg border border-white/30 px-3 text-xs font-medium text-white"
-                    >
-                      Prefer not to say
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Quick Suggested Reply Chips */}
-              {suggestedReplies.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {suggestedReplies.map((reply) => (
-                    <button
-                      key={reply}
-                      type="button"
-                      disabled={isAgentBusy || isRecording}
-                      onClick={() => onSendUserTurn(reply, 'typed')}
-                      className="min-h-[36px] cursor-pointer rounded-lg border border-white/35 bg-white/15 px-3 py-1.5 text-xs font-semibold text-white transition-all hover:bg-white/25 disabled:opacity-50"
-                    >
-                      {reply}
-                    </button>
-                  ))}
                 </div>
               )}
             </div>
@@ -1406,16 +1334,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                   >
                     <Keyboard className="h-4 w-4" />
                     <span>Type instead</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={onRecordAsrFailure}
-                    disabled={isAgentBusy}
-                    className="min-h-[48px] cursor-pointer rounded-xl border border-white/20 bg-white/10 px-3 text-[11px] font-medium text-white/85 hover:bg-white/20 disabled:opacity-50"
-                    title="Simulate speech recognition issue"
-                  >
-                    <MicOff className="h-4 w-4" />
                   </button>
                 </div>
               ) : (
@@ -1493,7 +1411,9 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
               actionToast={actionToast}
               justUpdatedKeys={justUpdatedKeys}
               focusedFieldKey={focusedFieldKey}
+              isMobileSheetMode={isMobileSheetMode}
               onClearFocusedField={onClearFocusedField}
+              onOpenMobileSheet={onOpenMobileSheet}
               onSwitchJourney={onSwitchJourney}
               onSaveField={onSaveField}
               onConfirmDraft={onConfirmDraft}
@@ -1569,7 +1489,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                   type="button"
                   onClick={() => {
                     onSwitchJourney('profile');
-                    setMobileTab('form');
+                    onSetMobileTab('form');
                     setShowOverviewDrawer(false);
                   }}
                   className="min-h-[36px] cursor-pointer rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -1583,7 +1503,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                   type="button"
                   onClick={() => {
                     onSwitchJourney('janzz');
-                    setMobileTab('form');
+                    onSetMobileTab('form');
                     setShowOverviewDrawer(false);
                   }}
                   className="min-h-[36px] cursor-pointer rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"

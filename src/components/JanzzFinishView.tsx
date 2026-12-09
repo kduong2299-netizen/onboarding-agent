@@ -8,8 +8,10 @@ import {
   Crop,
   Image as ImageIcon,
   Loader2,
+  Menu,
   Pencil,
   RefreshCw,
+  RotateCcw,
   Send,
   ShieldCheck,
   Upload,
@@ -64,6 +66,8 @@ interface JanzzFinishViewProps {
   onAcceptAboutMe: (accepted: boolean) => void;
   onUpdateCoverPhoto: (cover: CoverPhotoConfig) => void;
   onEditField: (journey: 'profile' | 'janzz', key: FieldKey) => void;
+  onOpenNavMenu: () => void;
+  onResetToNew: () => void;
   onBackToWorkspace: () => void;
   onContinueToReview: () => void;
   onSkipToMatches: () => void;
@@ -78,6 +82,8 @@ export const JanzzFinishView: React.FC<JanzzFinishViewProps> = ({
   onAcceptAboutMe,
   onUpdateCoverPhoto,
   onEditField,
+  onOpenNavMenu,
+  onResetToNew,
   onBackToWorkspace,
   onContinueToReview,
   onSkipToMatches,
@@ -133,24 +139,41 @@ export const JanzzFinishView: React.FC<JanzzFinishViewProps> = ({
       {/* Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-8">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onOpenNavMenu}
+              className="flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
+              aria-label="Open navigation menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
             <button
               type="button"
               onClick={onBackToWorkspace}
-              className="flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
-              aria-label="Back to JANZZ fields"
+              className="flex min-h-[40px] min-w-[36px] cursor-pointer items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
+              aria-label="Back to JANZZ form"
             >
               <ChevronLeft className="h-5 w-5" />
             </button>
-            <div className="min-w-0">
+            <div className="min-w-0 truncate">
               <span className="font-display text-base font-bold text-[#0C587C]">JANZZ</span>
               <span className="ml-2 text-xs text-slate-500">
-                Finish · {generateJanzzTitle(janzz)}
+                About + Cover · {generateJanzzTitle(janzz)}
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onResetToNew}
+              className="flex min-h-[38px] cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              aria-label="Reset to new session"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-[#177F9B]" />
+              <span className="hidden sm:inline">Reset</span>
+            </button>
             <button
               type="button"
               onClick={onSkipToMatches}

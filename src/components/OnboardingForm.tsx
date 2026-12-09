@@ -41,7 +41,9 @@ interface OnboardingFormProps {
   actionToast: string | null;
   justUpdatedKeys: FieldKey[];
   focusedFieldKey: FieldKey | null;
+  isMobileSheetMode?: boolean;
   onClearFocusedField: () => void;
+  onOpenMobileSheet?: (journey: JourneyType, key: FieldKey) => void;
   onSwitchJourney: (journey: JourneyType) => void;
   onSaveField: (
     journey: JourneyType,
@@ -82,6 +84,8 @@ interface FormFieldRowProps {
   residenceSuggestion?: string;
   isHighlighted: boolean;
   isFocusedTarget: boolean;
+  isMobileSheetMode?: boolean;
+  onOpenMobileSheet?: () => void;
   onSave: (value: string, items?: string[], meta?: FieldEntry['meta']) => void;
   onConfirmDraft: () => void;
   onRequestRemove: (itemText?: string) => void;
@@ -96,6 +100,8 @@ const FormFieldRow: React.FC<FormFieldRowProps> = ({
   residenceSuggestion,
   isHighlighted,
   isFocusedTarget,
+  isMobileSheetMode,
+  onOpenMobileSheet,
   onSave,
   onConfirmDraft,
   onRequestRemove,
@@ -168,6 +174,85 @@ const FormFieldRow: React.FC<FormFieldRowProps> = ({
       onSave(trimmed, undefined, entry?.meta);
     }
   };
+
+  if (isMobileSheetMode && onOpenMobileSheet) {
+    return (
+      <div
+        ref={rowRef}
+        className={`py-3.5 first:pt-1 last:pb-1 transition-colors ${
+          isFocusedTarget
+            ? 'rounded-xl bg-[#EFFAFD] px-3 ring-2 ring-[#36A8B8]'
+            : isCheckThis
+              ? 'rounded-xl bg-amber-50/50 px-3'
+              : ''
+        }`}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onOpenMobileSheet}
+            className="min-w-0 flex-1 cursor-pointer text-left"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-display text-sm font-bold text-slate-900">
+                {registry.label}
+                {registry.requiredInT1 && (
+                  <span className="ml-0.5 text-rose-600" aria-label="required">
+                    *
+                  </span>
+                )}
+              </span>
+              {entry?.confirmed ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>Confirmed</span>
+                </span>
+              ) : isCheckThis ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800">
+                  <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                  <span>Check this</span>
+                </span>
+              ) : hasValue ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#177F9B]">
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>Draft</span>
+                </span>
+              ) : null}
+              {entry?.source === 'cv' && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0C587C]">
+                  · From CV
+                </span>
+              )}
+            </div>
+            <p className={`mt-1 truncate text-sm ${hasValue ? 'font-medium text-slate-800' : 'text-slate-400'}`}>
+              {entry?.value || 'Tap to fill in bottom sheet'}
+            </p>
+          </button>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isUnconfirmedDraft && (
+              <button
+                type="button"
+                onClick={onConfirmDraft}
+                className="flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg bg-[#177F9B] px-2.5 text-xs font-semibold text-white"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>Confirm</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenMobileSheet}
+              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              aria-label={`Edit ${registry.label}`}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -598,7 +683,9 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
   actionToast,
   justUpdatedKeys,
   focusedFieldKey,
+  isMobileSheetMode,
   onClearFocusedField,
+  onOpenMobileSheet,
   onSwitchJourney,
   onSaveField,
   onConfirmDraft,
@@ -689,6 +776,10 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
           residenceSuggestion={residenceVal}
           isHighlighted={justUpdatedKeys.includes(reg.key)}
           isFocusedTarget={focusedFieldKey === reg.key}
+          isMobileSheetMode={isMobileSheetMode}
+          onOpenMobileSheet={
+            onOpenMobileSheet ? () => onOpenMobileSheet(state.activeJourney, reg.key) : undefined
+          }
           onSave={(val, list, meta) =>
             onSaveField(state.activeJourney, reg.key, val, list, meta)
           }

@@ -12,6 +12,7 @@ import {
 } from './data/fieldRegistry';
 import {
   AboutMeGenerationResponse,
+  ActiveScreen,
   AjTurnResponse,
   AppLanguage,
   CoverPhotoConfig,
@@ -52,6 +53,8 @@ import { OnboardingWorkspace } from './components/OnboardingWorkspace';
 import { JanzzFinishView } from './components/JanzzFinishView';
 import { JanzzReviewView } from './components/JanzzReviewView';
 import { AjMascot } from './components/AjMascot';
+import { MobileFieldSheet } from './components/MobileFieldSheet';
+import { NavigationDrawer } from './components/NavigationDrawer';
 
 const SUPPORTED_LANGS: AppLanguage[] = ['en', 'id', 'vi', 'de', 'fr', 'it'];
 
@@ -218,11 +221,17 @@ export default function App() {
   const [cvError, setCvError] = useState<string | null>(null);
   const [aboutMeGenerating, setAboutMeGenerating] = useState(false);
   const [aboutMeError, setAboutMeError] = useState<string | null>(null);
-  const [suggestedReplies, setSuggestedReplies] = useState<string[]>([
-    "I'm based in Jakarta, looking for Registered Nurse",
-    'Forklift driver in Zurich, permanent full-time',
-  ]);
   const [focusedFieldKey, setFocusedFieldKey] = useState<FieldKey | null>(null);
+  const [mobilePreview, setMobilePreview] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'voice' | 'form'>('voice');
+  const [isNarrowScreen, setIsNarrowScreen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false
+  );
+  const [isNavMenuOpen, setIsNavMenuOpen] = useState(false);
+  const [mobileSheetTarget, setMobileSheetTarget] = useState<{
+    journey: JourneyType;
+    key: FieldKey;
+  } | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<{
     type: 'field' | 'janzz';
     journey?: JourneyType;
@@ -252,6 +261,17 @@ export default function App() {
       setJustUpdatedKeys([]);
     }, 2800);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const onChange = () => setIsNarrowScreen(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const isMobileSheetMode = mobilePreview || isNarrowScreen;
 
   useEffect(() => {
     return () => {
@@ -321,7 +341,7 @@ export default function App() {
     (
       text: string,
       helperText?: string,
-      replies: string[] = [],
+      _replies: string[] = [],
       langOverride?: AppLanguage
     ) => {
       setState((prev) => ({
@@ -337,11 +357,26 @@ export default function App() {
           },
         ],
       }));
-      setSuggestedReplies(replies);
       speakText(text, langOverride || stateRef.current.language);
     },
     [speakText]
   );
+
+  const handleResetToNew = useCallback(() => {
+    stopSpeech();
+    clearSavedSession();
+    setSavedSession(null);
+    setHasSavedResume(false);
+    setApiError(null);
+    setCvError(null);
+    setAboutMeError(null);
+    setMobileSheetTarget(null);
+    setFocusedFieldKey(null);
+    setActiveScenarioId('fresh_entry');
+    setMobileTab('voice');
+    setState(createInitialSession(stateRef.current.market));
+    showToast('Started a fresh new session');
+  }, [showToast, stopSpeech]);
 
   const recomputeTierStatuses = (next: OnboardingSessionState): OnboardingSessionState => {
     const pT1 = isTierComplete('profile', 1, next);
@@ -468,30 +503,18 @@ export default function App() {
     }
   };
 
-  // Prototype Scenario Switcher (all 13 PRD v4 interactive states)
+  // Prototype Scenario Switcher (all 14 PRD v4 interactive states)
   const handleSelectScenario = (scenarioId: PrototypeScenarioId) => {
     stopSpeech();
     setApiError(null);
     setCvError(null);
     setAboutMeError(null);
     setHasSavedResume(false);
+    setMobileSheetTarget(null);
     setActiveScenarioId(scenarioId);
 
     const scenarioState = createScenarioSession(scenarioId);
     setState(scenarioState);
-
-    if (scenarioId === 'fresh_entry') {
-      setSuggestedReplies([
-        "I'm based in Jakarta, looking for Registered Nurse",
-        'Forklift driver in Zurich, permanent full-time',
-      ]);
-    } else if (scenarioId === 'cv_imported' || scenarioId === 'imported_review') {
-      setSuggestedReplies(['Confirm my Profile essentials', 'Review Check this items']);
-    } else if (scenarioId === 'mid_conversation') {
-      setSuggestedReplies(['Swiss Citizen / Permit C + SUVA certified', 'Available as soon as possible']);
-    } else {
-      setSuggestedReplies([]);
-    }
     showToast(`Loaded state: ${scenarioId.replace(/_/g, ' ')}`);
   };
 
@@ -643,15 +666,6 @@ export default function App() {
       fileName: 'Pasted_CV.txt',
       mimeType: 'text/plain',
       textContent: text,
-    });
-  };
-
-  const handleUseSampleCv = () => {
-    const cfg = MARKET_CONFIG[state.market];
-    processCvPayload({
-      fileName: `${cfg.sampleCvLabel}.txt`,
-      mimeType: 'text/plain',
-      textContent: cfg.sampleCvText,
     });
   };
 
@@ -1171,7 +1185,12 @@ export default function App() {
       activeTier: targetTier,
       listeningTargetKey: key,
     }));
-    setFocusedFieldKey(key);
+    if (isMobileSheetMode) {
+      setMobileTab('form');
+      setMobileSheetTarget({ journey, key });
+    } else {
+      setFocusedFieldKey(key);
+    }
   };
 
   const executeConfirmedRemoval = () => {
@@ -1235,47 +1254,6 @@ export default function App() {
       showToast(`Removed ${pendingRemoval.label}`);
     }
     setPendingRemoval(null);
-  };
-
-  const handleRecordAsrFailure = () => {
-    const key = state.listeningTargetKey;
-    if (!key) {
-      setState((prev) => ({ ...prev, inputPanelMode: 'type' }));
-      pushAjMessage("Let's type this detail right here so onboarding keeps moving smoothly.");
-      return;
-    }
-    const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
-    const activeJanzz = getActiveJanzz(state);
-    const cur =
-      reg.journey === 'profile' ? state.profile.fields[key] : activeJanzz.fields[key];
-    const failures = (cur?.failureCount || 0) + 1;
-
-    setState((prev) =>
-      applyFieldUpdate(prev, reg.journey, key, {
-        key,
-        value: cur?.value || '',
-        items: cur?.items,
-        status: failures >= 2 ? 'needs_look' : cur?.status || 'listening',
-        confirmed: cur?.confirmed || false,
-        failureCount: failures,
-        forceTypingReason:
-          failures >= 2 ? 'Edit this field directly in the form.' : undefined,
-      })
-    );
-
-    if (failures >= 2) {
-      setState((prev) => ({ ...prev, inputPanelMode: 'type' }));
-      setFocusedFieldKey(key);
-      pushAjMessage(
-        `Let’s fill ${reg.label.toLowerCase()} directly in the form or type below so we get it right on the first try.`,
-        'Switched gracefully to form & text fallback after speech recognition issues.'
-      );
-    } else {
-      setState((prev) => ({ ...prev, inputPanelMode: 'type' }));
-      pushAjMessage(
-        `I didn’t catch ${reg.label.toLowerCase()} clearly — feel free to repeat by voice, type below, or edit in the form.`
-      );
-    }
   };
 
   const handleCreateNewJanzz = (preseedOccupation?: string) => {
@@ -1472,9 +1450,16 @@ export default function App() {
           actionToast={actionToast}
           justUpdatedKeys={justUpdatedKeys}
           focusedFieldKey={focusedFieldKey}
-          suggestedReplies={suggestedReplies}
+          mobilePreview={mobilePreview}
+          isMobileSheetMode={isMobileSheetMode}
+          mobileTab={mobileTab}
           hasSavedResume={hasSavedResume && Boolean(savedSession)}
           activeScenarioId={activeScenarioId}
+          onSetMobilePreview={setMobilePreview}
+          onSetMobileTab={setMobileTab}
+          onOpenNavMenu={() => setIsNavMenuOpen(true)}
+          onResetToNew={handleResetToNew}
+          onOpenMobileSheet={(journey, key) => setMobileSheetTarget({ journey, key })}
           onClearFocusedField={() => setFocusedFieldKey(null)}
           onFocusFormField={(journey, key) => openFieldInForm(journey, key)}
           onSelectScenario={handleSelectScenario}
@@ -1543,7 +1528,6 @@ export default function App() {
           }
           onUploadCvFile={handleUploadCvFile}
           onPasteCvText={handlePasteCvText}
-          onUseSampleCv={handleUseSampleCv}
           onToggleTts={() => {
             if (ttsEnabled) stopSpeech();
             setTtsEnabled((v) => !v);
@@ -1661,39 +1645,6 @@ export default function App() {
             setState((prev) => ({ ...prev, ontologyPrompt: null }));
             pushAjMessage('No problem — type or describe the exact role title you prefer.');
           }}
-          onAcceptSplitJanzz={() => {
-            const split = state.splitProposal;
-            if (!split) return;
-            setState((prev) =>
-              applyFieldUpdate(prev, 'janzz', 'occupation', {
-                key: 'occupation',
-                value: split.roleA,
-                status: 'confirmed',
-                source: 'voice',
-                confirmed: true,
-              })
-            );
-            handleCreateNewJanzz(split.roleB);
-          }}
-          onDismissSplitJanzz={() =>
-            setState((prev) => ({ ...prev, splitProposal: null }))
-          }
-          onRespondSocialTag={(accept) => {
-            const prop = state.socialTagProposal;
-            if (!prop) return;
-            setState((prev) => {
-              const next = applyFieldUpdate(prev, 'janzz', 'socialTag', {
-                key: 'socialTag',
-                value: accept ? prop.tag : 'Prefer not to say',
-                status: 'confirmed',
-                source: 'typed',
-                confirmed: true,
-              });
-              return { ...next, socialTagProposal: null };
-            });
-            markFieldsSynced(['socialTag']);
-            showToast(accept ? `Applied tag "${prop.tag}"` : 'Tag skipped');
-          }}
           onAnswerDp1={(choice) => {
             stopSpeech();
             if (choice === 'detail') {
@@ -1783,7 +1734,6 @@ export default function App() {
             stopSpeech();
             setState((prev) => ({ ...prev, activeScreen: 'dashboard' }));
           }}
-          onRecordAsrFailure={handleRecordAsrFailure}
         />
       )}
 
@@ -1841,6 +1791,8 @@ export default function App() {
             }));
           }}
           onEditField={(journey, key) => openFieldInForm(journey, key)}
+          onOpenNavMenu={() => setIsNavMenuOpen(true)}
+          onResetToNew={handleResetToNew}
           onBackToWorkspace={() =>
             setState((prev) => ({
               ...prev,
@@ -1875,6 +1827,8 @@ export default function App() {
           state={state}
           onEditField={(journey, key) => openFieldInForm(journey, key)}
           onEditFinishStep={() => openFinishStepForJanzz()}
+          onOpenNavMenu={() => setIsNavMenuOpen(true)}
+          onResetToNew={handleResetToNew}
           onPublishJanzz={() => {
             setState((prev) => ({
               ...prev,
@@ -1919,6 +1873,8 @@ export default function App() {
       {state.activeScreen === 'matches' && (
         <MatchesView
           state={state}
+          onOpenNavMenu={() => setIsNavMenuOpen(true)}
+          onResetToNew={handleResetToNew}
           onBackToJanzz={() =>
             setState((prev) => ({
               ...prev,
@@ -1951,6 +1907,8 @@ export default function App() {
       {state.activeScreen === 'dashboard' && (
         <DashboardView
           state={state}
+          onOpenNavMenu={() => setIsNavMenuOpen(true)}
+          onResetToNew={handleResetToNew}
           onEditProfile={(tier) =>
             setState((prev) => ({
               ...prev,
@@ -2037,6 +1995,124 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Mobile Bottom Sheet Modal */}
+      {mobileSheetTarget && (
+        <MobileFieldSheet
+          journey={mobileSheetTarget.journey}
+          fieldKey={mobileSheetTarget.key}
+          entry={
+            mobileSheetTarget.journey === 'profile'
+              ? state.profile.fields[mobileSheetTarget.key]
+              : activeJanzz.fields[mobileSheetTarget.key]
+          }
+          market={state.market}
+          residenceValue={state.profile.fields.residence?.value}
+          onSave={handleSaveField}
+          onConfirmDraft={(journey, key) => {
+            const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
+            const cur =
+              journey === 'profile'
+                ? state.profile.fields[key]
+                : activeJanzz.fields[key];
+            if (!cur) return;
+            setState((prev) =>
+              applyFieldUpdate(prev, journey, key, {
+                ...cur,
+                status: 'confirmed',
+                confirmed: true,
+                checkReason: undefined,
+                forceTypingReason: undefined,
+              })
+            );
+            markFieldsSynced([key]);
+            showToast(`Confirmed ${reg.label}`);
+          }}
+          onRequestRemove={(journey, key, itemText) => {
+            const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
+            setPendingRemoval({
+              type: 'field',
+              journey,
+              key,
+              itemText,
+              label: itemText || reg.label,
+            });
+          }}
+          onAttachFile={(journey, key, label) => {
+            const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
+            const cur =
+              journey === 'profile'
+                ? state.profile.fields[key]
+                : activeJanzz.fields[key];
+            const prevAtt = cur?.meta?.attachments || [];
+            setState((prev) =>
+              applyFieldUpdate(prev, journey, key, {
+                key,
+                value: cur?.value || label,
+                items: cur?.items,
+                status: 'confirmed',
+                source: 'typed',
+                confirmed: true,
+                meta: {
+                  ...cur?.meta,
+                  attachments: [...prevAtt, label],
+                },
+              })
+            );
+            markFieldsSynced([key]);
+            showToast(`Attached ${label}`);
+          }}
+          onChoosePreferNot={(journey, key) => {
+            const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
+            setState((prev) =>
+              applyFieldUpdate(prev, journey, key, {
+                key,
+                value: 'Prefer not to say',
+                status: 'confirmed',
+                source: 'typed',
+                confirmed: true,
+              })
+            );
+            markFieldsSynced([key]);
+            showToast(`Saved ${reg.label}`);
+          }}
+          onClose={() => setMobileSheetTarget(null)}
+        />
+      )}
+
+      {/* Global Hamburger Navigation Drawer */}
+      <NavigationDrawer
+        isOpen={isNavMenuOpen}
+        state={state}
+        onClose={() => setIsNavMenuOpen(false)}
+        onNavigateWorkspace={(journey, tab, janzzId) => {
+          stopSpeech();
+          setState((prev) => ({
+            ...prev,
+            activeScreen: 'workspace',
+            activeJourney: journey,
+            activeJanzzId: janzzId || prev.activeJanzzId,
+            mode: tab === 'form' ? 'fill_myself' : 'talk',
+          }));
+          if (tab) {
+            setMobileTab(tab);
+          }
+        }}
+        onNavigateScreen={(screen: ActiveScreen, janzzId?: string) => {
+          stopSpeech();
+          if (screen === 'janzz_finish') {
+            openFinishStepForJanzz(janzzId);
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            activeScreen: screen,
+            activeJanzzId: janzzId || prev.activeJanzzId,
+          }));
+        }}
+        onAddJanzz={() => handleCreateNewJanzz()}
+        onResetToNew={handleResetToNew}
+      />
 
       {/* Confirm Card for EVERY Removal */}
       {pendingRemoval && (

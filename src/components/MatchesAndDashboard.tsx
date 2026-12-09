@@ -9,7 +9,9 @@ import {
   FileText,
   Globe,
   MapPin,
+  Menu,
   Plus,
+  RotateCcw,
   User,
 } from 'lucide-react';
 import {
@@ -182,6 +184,8 @@ const FinishingTouchesCard: React.FC<FinishingTouchesCardProps> = ({
 
 interface MatchesViewProps {
   state: OnboardingSessionState;
+  onOpenNavMenu: () => void;
+  onResetToNew: () => void;
   onBackToJanzz: () => void;
   onCreateSecondJanzz: () => void;
   onOpenDashboard: () => void;
@@ -192,6 +196,8 @@ interface MatchesViewProps {
 
 export const MatchesView: React.FC<MatchesViewProps> = ({
   state,
+  onOpenNavMenu,
+  onResetToNew,
   onBackToJanzz,
   onCreateSecondJanzz,
   onOpenDashboard,
@@ -206,14 +212,33 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
     <div className="min-h-screen bg-[#F4F8FA]">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-8">
-          <button
-            type="button"
-            onClick={onOpenDashboard}
-            className="font-display text-lg font-bold text-[#0C587C] cursor-pointer"
-          >
-            JANZZ
-          </button>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenNavMenu}
+              className="flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
+              aria-label="Open navigation menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              onClick={onOpenDashboard}
+              className="font-display text-lg font-bold text-[#0C587C] cursor-pointer"
+            >
+              JANZZ
+            </button>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onResetToNew}
+              className="flex min-h-[38px] cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              aria-label="Reset to new session"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-[#177F9B]" />
+              <span className="hidden sm:inline">Reset</span>
+            </button>
             <button
               type="button"
               onClick={onBackToJanzz}
@@ -363,6 +388,8 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
 
 interface DashboardViewProps {
   state: OnboardingSessionState;
+  onOpenNavMenu: () => void;
+  onResetToNew: () => void;
   onEditProfile: (tier: TierNumber) => void;
   onEditJanzz: (janzzId: string, tier: TierNumber) => void;
   onViewMatches: (janzzId: string) => void;
@@ -376,6 +403,8 @@ interface DashboardViewProps {
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   state,
+  onOpenNavMenu,
+  onResetToNew,
   onEditProfile,
   onEditJanzz,
   onViewMatches,
@@ -393,8 +422,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     <div className="min-h-screen bg-[#F4F8FA]">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-8">
-          <span className="font-display text-lg font-bold text-[#0C587C]">JANZZ</span>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenNavMenu}
+              className="flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
+              aria-label="Open navigation menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <span className="font-display text-lg font-bold text-[#0C587C]">JANZZ</span>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onResetToNew}
+              className="flex min-h-[38px] cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              aria-label="Reset to new session"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-[#177F9B]" />
+              <span className="hidden sm:inline">Reset</span>
+            </button>
             <button
               type="button"
               onClick={onPauseSession}

@@ -73,7 +73,7 @@ export function createInitialSession(market: MarketCode = 'ID'): OnboardingSessi
         speaker: 'aj',
         text: "Hi, I'm AJ! Tell me where you're based and what role you're looking for — or drop your CV below and we'll review everything together.",
         helperText:
-          'Speak naturally, switch to Type instead anytime, or tap Edit manually to use cards directly.',
+          'Speak naturally, switch to Type instead anytime, or open the form directly.',
         timestamp: Date.now(),
       },
     ],
@@ -611,6 +611,7 @@ export const PROTOTYPE_SCENARIOS: Array<{
   { id: 'pending_finishing', label: '11. Pending finishing touches', group: 'Finish & Publish' },
   { id: 'draft_janzz', label: '12. Draft JANZZ review', group: 'Finish & Publish' },
   { id: 'published_janzz', label: '13. Published JANZZ', group: 'Finish & Publish' },
+  { id: 'simulate_8h_return', label: '14. Simulate +8h return', group: 'Journeys' },
 ];
 
 export function createScenarioSession(scenarioId: PrototypeScenarioId): OnboardingSessionState {
@@ -799,7 +800,7 @@ export function createScenarioSession(scenarioId: PrototypeScenarioId): Onboardi
       {
         id: 'aj-cv-found',
         speaker: 'aj',
-        text: "Here's what I found in Budi_Santoso_Nurse_CV.pdf — I pulled your Profile essentials and Registered Nurse details into cards marked From CV. Nothing is confirmed yet; let's review the items flagged Check this first.",
+        text: "Here's what I found in Budi_Santoso_Nurse_CV.pdf — I pulled your Profile essentials and Registered Nurse details into your form marked From CV. Nothing is confirmed yet; let's review the items flagged Check this first.",
         helperText: 'Imported values never count toward matching until you confirm them.',
         timestamp: Date.now(),
       },
@@ -826,7 +827,7 @@ export function createScenarioSession(scenarioId: PrototypeScenarioId): Onboardi
           id: 'aj-mic-fallback',
           speaker: 'aj',
           text: "No problem — microphone access isn't enabled, so we've switched smoothly to typing. Where are you based right now, and what role are you targeting?",
-          helperText: 'You can re-enable microphone access anytime or tap Edit manually on any card.',
+          helperText: 'You can re-enable microphone access anytime or edit fields directly in the form.',
           timestamp: Date.now(),
         },
       ],
@@ -1005,6 +1006,34 @@ export function createScenarioSession(scenarioId: PrototypeScenarioId): Onboardi
       skipped: false,
     };
     s.janzzs[0].publishStatus = 'draft';
+    return s;
+  }
+
+  if (scenarioId === 'simulate_8h_return') {
+    const s = { ...base, market: 'CH' as MarketCode, simulatedHoursElapsed: 9 };
+    applyNurseSample(s, true, true);
+    s.profile.decisionPoint1 = 'continue';
+    s.activeJourney = 'janzz';
+    s.activeTier = 1;
+    s.janzzs[0].fields.desiredSalary = {
+      key: 'desiredSalary',
+      value: '',
+      status: 'parked',
+      confirmed: false,
+      parkedAt: Date.now() - 9 * 60 * 60 * 1000,
+      deferredCount: 0,
+    };
+    s.listeningTargetKey = 'desiredSalary';
+    s.transcript = [
+      ...base.transcript,
+      {
+        id: 'aj-8h-return',
+        speaker: 'aj',
+        text: 'Welcome back! Since it’s been over 8 hours, I surfaced your skipped Expected salary detail once in case you want to complete it now.',
+        helperText: 'You can answer by voice, fill it in the form, or skip again anytime.',
+        timestamp: Date.now(),
+      },
+    ];
     return s;
   }
 
