@@ -88,9 +88,9 @@ export const FieldCard: React.FC<FieldCardProps> = ({
         );
       case 'needs_look':
         return (
-          <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
-            <AlertTriangle className="h-3.5 w-3.5" />
-            <span>Needs a look</span>
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800">
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+            <span>Check this</span>
           </span>
         );
       case 'parked':
@@ -112,7 +112,7 @@ export const FieldCard: React.FC<FieldCardProps> = ({
 
   const sourceLabel = entry?.source
     ? {
-        cv: 'CV',
+        cv: 'From CV',
         voice: 'Voice',
         typed: 'Typed',
         reused: 'Reused',
@@ -131,7 +131,7 @@ export const FieldCard: React.FC<FieldCardProps> = ({
           : isListeningTarget
             ? 'border-[#177F9B] bg-[#F2FAFC]'
             : status === 'needs_look'
-              ? 'border-amber-300 bg-amber-50/30'
+              ? 'border-amber-300 bg-amber-50/35'
               : 'border-slate-200 hover:border-slate-300'
       }`}
     >
@@ -158,7 +158,16 @@ export const FieldCard: React.FC<FieldCardProps> = ({
             {sourceLabel && (
               <>
                 <span aria-hidden="true">·</span>
-                <span>Source: {sourceLabel}</span>
+                <span
+                  className={
+                    entry?.source === 'cv'
+                      ? 'inline-flex items-center gap-1 font-medium text-[#0C587C]'
+                      : ''
+                  }
+                >
+                  {entry?.source === 'cv' && <FileText className="h-3 w-3" />}
+                  <span>{sourceLabel}</span>
+                </span>
               </>
             )}
             {registry.typedOnly && (
@@ -167,10 +176,12 @@ export const FieldCard: React.FC<FieldCardProps> = ({
                 <span>Manual fill required</span>
               </>
             )}
-            {entry?.forceTypingReason && (
+            {(entry?.checkReason || entry?.forceTypingReason) && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="text-amber-700">{entry.forceTypingReason}</span>
+                <span className="text-amber-800">
+                  {entry.checkReason || entry.forceTypingReason}
+                </span>
               </>
             )}
           </div>

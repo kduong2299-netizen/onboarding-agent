@@ -11,8 +11,10 @@ import {
   UI_COPY,
 } from './data/fieldRegistry';
 import {
+  AboutMeGenerationResponse,
   AjTurnResponse,
   AppLanguage,
+  CoverPhotoConfig,
   CvExtractionResponse,
   FieldEntry,
   FieldKey,
@@ -22,17 +24,22 @@ import {
   MarketCode,
   OnboardingSessionState,
   OntologyChipOption,
+  PrototypeScenarioId,
   TierNumber,
+  VoiceTurnResponse,
 } from './types/onboarding';
 import {
   checkAgeFromBirthdate,
   clearSavedSession,
   createEmptyJanzz,
   createInitialSession,
+  createScenarioSession,
   deriveHighestEducation,
   detectVehicleOccupation,
   generateJanzzTitle,
   getActiveJanzz,
+  getConfirmedAboutMeSources,
+  getImportedReviewCounts,
   getNextUnfilledFields,
   isTierComplete,
   loadSavedSession,
@@ -40,12 +47,14 @@ import {
   saveSession,
 } from './utils/onboardingEngine';
 import { ChapterScreen } from './components/ChapterScreen';
-import { CvVerificationView } from './components/CvVerificationView';
-import { LobbyScreen } from './components/LobbyScreen';
 import { ManualEditModal } from './components/ManualEditModal';
 import { DashboardView, MatchesView } from './components/MatchesAndDashboard';
 import { OnboardingWorkspace } from './components/OnboardingWorkspace';
+import { JanzzFinishView } from './components/JanzzFinishView';
+import { JanzzReviewView } from './components/JanzzReviewView';
 import { AjMascot } from './components/AjMascot';
+
+const SUPPORTED_LANGS: AppLanguage[] = ['en', 'id', 'vi', 'de', 'fr', 'it'];
 
 async function safeFetchJson<T>(url: string, options?: RequestInit): Promise<T> {
   const resp = await fetch(url, options);
@@ -190,6 +199,8 @@ export default function App() {
   const [savedSession, setSavedSession] = useState<OnboardingSessionState | null>(() =>
     loadSavedSession()
   );
+  const [hasSavedResume, setHasSavedResume] = useState<boolean>(() => Boolean(loadSavedSession()));
+  const [activeScenarioId, setActiveScenarioId] = useState<PrototypeScenarioId>('fresh_entry');
   const [state, setState] = useState<OnboardingSessionState>(() => createInitialSession('ID'));
   const stateRef = useRef<OnboardingSessionState>(state);
   useEffect(() => {
@@ -206,8 +217,12 @@ export default function App() {
   const [justUpdatedKeys, setJustUpdatedKeys] = useState<FieldKey[]>([]);
   const [cvLoading, setCvLoading] = useState(false);
   const [cvError, setCvError] = useState<string | null>(null);
-  const [cvSummary, setCvSummary] = useState('');
-  const [suggestedReplies, setSuggestedReplies] = useState<string[]>([]);
+  const [aboutMeGenerating, setAboutMeGenerating] = useState(false);
+  const [aboutMeError, setAboutMeError] = useState<string | null>(null);
+  const [suggestedReplies, setSuggestedReplies] = useState<string[]>([
+    "I'm based in Jakarta, looking for Registered Nurse",
+    'Forklift driver in Zurich, permanent full-time',
+  ]);
   const [manualEditTarget, setManualEditTarget] = useState<{
     journey: JourneyType;
     key: FieldKey;
@@ -229,7 +244,7 @@ export default function App() {
     setActionToast(msg);
     toastTimerRef.current = window.setTimeout(() => {
       setActionToast(null);
-    }, 3200);
+    }, 3400);
   }, []);
 
   const markFieldsSynced = useCallback((keys: FieldKey[]) => {
@@ -249,14 +264,18 @@ export default function App() {
     };
   }, []);
 
-  // Autosave whenever user has progressed beyond Lobby (FR-50)
+  // Autosave once user has entered or imported anything beyond fresh entry
   useEffect(() => {
-    if (state.activeScreen !== 'lobby') {
+    const hasProgress =
+      state.transcript.length > 1 ||
+      Object.keys(state.profile.fields).length > 0 ||
+      state.janzzs.some((j) => Object.keys(j.fields).length > 0) ||
+      state.cvStatus === 'imported';
+    if (hasProgress) {
       saveSession(state);
     }
   }, [state]);
 
-  // Browser TTS voice readout with instant barge-in (< 200ms) (FR-30, FR-35)
   const stopSpeech = useCallback(() => {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -328,7 +347,6 @@ export default function App() {
     [speakText]
   );
 
-  // Sync tier completion checkmarks automatically
   const recomputeTierStatuses = (next: OnboardingSessionState): OnboardingSessionState => {
     const pT1 = isTierComplete('profile', 1, next);
     const pT2 = isTierComplete('profile', 2, next);
@@ -348,7 +366,6 @@ export default function App() {
       const jT2 = isTierComplete('janzz', 2, next, j);
       const jT3 = isTierComplete('janzz', 3, next, j);
 
-      // Auto-generate title whenever occupation or desiredWorkPlace updates
       const nextFields = { ...j.fields };
       if (nextFields.occupation?.value && (!nextFields.title || nextFields.title.source === 'inferred')) {
         nextFields.title = {
@@ -374,7 +391,6 @@ export default function App() {
     return { ...next, profile: updatedProfile, janzzs: updatedJanzzs };
   };
 
-  // Apply a field update cleanly across Profile or active JANZZ
   const applyFieldUpdate = (
     prev: OnboardingSessionState,
     journey: JourneyType,
@@ -383,7 +399,6 @@ export default function App() {
   ): OnboardingSessionState => {
     if (journey === 'profile') {
       const nextFields = { ...prev.profile.fields, [key]: entry };
-      // Propose unique profileName automatically once fullName is saved (PRD §4.1)
       if (key === 'fullName' && entry.value && !nextFields.profileName?.value) {
         const activeJ = getActiveJanzz(prev);
         nextFields.profileName = {
@@ -420,7 +435,6 @@ export default function App() {
         return { ...j, vehicleMode, fields: nextFields };
       });
 
-      // FR-41: Derive highestEducation for Profile when JANZZ educationQualification/Details set
       let nextProfileFields = prev.profile.fields;
       if (
         (key === 'educationQualification' || key === 'educationDetails') &&
@@ -458,59 +472,114 @@ export default function App() {
     }
   };
 
-  // Lobby: Start fresh onboarding
-  const handleStartFresh = () => {
-    const initial = createInitialSession(state.market);
-    initial.language = state.language;
-    initial.mode = state.mode;
-    initial.micPermission = state.micPermission;
-    initial.activeScreen = 'chapter_profile';
-    initial.activeJourney = 'profile';
-    initial.activeTier = 1;
-    setState(initial);
+  // Prototype Scenario Switcher (all 13 PRD v4 interactive states)
+  const handleSelectScenario = (scenarioId: PrototypeScenarioId) => {
+    stopSpeech();
     setApiError(null);
+    setCvError(null);
+    setAboutMeError(null);
+    setHasSavedResume(false);
+    setActiveScenarioId(scenarioId);
+
+    const scenarioState = createScenarioSession(scenarioId);
+    setState(scenarioState);
+
+    if (scenarioId === 'fresh_entry') {
+      setSuggestedReplies([
+        "I'm based in Jakarta, looking for Registered Nurse",
+        'Forklift driver in Zurich, permanent full-time',
+      ]);
+    } else if (scenarioId === 'cv_imported' || scenarioId === 'imported_review') {
+      setSuggestedReplies(['Confirm my Tier 1 cards', 'Review Check this items']);
+    } else if (scenarioId === 'mid_conversation') {
+      setSuggestedReplies(['Swiss Citizen / Permit C + SUVA certified', 'Available as soon as possible']);
+    } else {
+      setSuggestedReplies([]);
+    }
+    showToast(`Loaded state: ${scenarioId.replace(/_/g, ' ')}`);
   };
 
-  // Lobby: CV processing via Gemini /api/aj/parse-cv
+  // Inline CV upload or pasted text parsing directly inside conversation stage
   const processCvPayload = async (payload: {
     fileName: string;
     mimeType: string;
     base64Data?: string;
     textContent?: string;
   }) => {
+    stopSpeech();
     setCvLoading(true);
     setCvError(null);
+    setApiError(null);
+
+    setState((prev) => ({
+      ...prev,
+      cvStatus: 'parsing',
+      cvUploadedName: payload.fileName,
+      transcript: [
+        ...prev.transcript,
+        {
+          id: `usr-cv-${Date.now()}`,
+          speaker: 'user',
+          text: `Shared CV: ${payload.fileName}`,
+          timestamp: Date.now(),
+        },
+      ],
+    }));
+
     try {
       const parsed = await safeFetchJson<CvExtractionResponse>('/api/aj/parse-cv', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...payload,
-          market: state.market,
-          language: state.language,
+          market: stateRef.current.market,
+          language: stateRef.current.language,
         }),
       });
-      let next = createInitialSession(state.market);
-      next.language = state.language;
-      next.mode = state.mode;
-      next.micPermission = state.micPermission;
-      next.cvUploadedName = payload.fileName;
-      next.activeScreen = 'cv_reading';
 
+      const current = stateRef.current;
+      let next = createInitialSession(current.market);
+      next.language = current.language;
+      next.mode = current.mode;
+      next.inputPanelMode = current.inputPanelMode;
+      next.micPermission = current.micPermission;
+      next.cvUploadedName = payload.fileName;
+      next.cvStatus = 'imported';
+      next.cvSummary =
+        parsed.summary ||
+        "Here's what I found: I drafted your Profile essentials and job search cards for review.";
+      next.activeScreen = 'workspace';
+      next.activeJourney = 'profile';
+      next.activeTier = 1;
+      next.transcript = [...current.transcript];
+
+      const syncedKeys: FieldKey[] = [];
       for (const item of parsed.extracted || []) {
         const resolvedKey = normalizeFieldKey(String(item.key), 'janzz');
         const reg = resolvedKey ? FIELD_REGISTRY.find((r) => r.key === resolvedKey) : null;
         if (!reg) continue;
+        // NEVER auto-confirm imported CV or sensitive fields
+        if (reg.sensitivePrivate) continue;
+
+        const isUncertain = Boolean(item.needsCheck) || item.confidence < 0.75 || reg.typedOnly;
         const entry: FieldEntry = {
           key: reg.key,
           value: item.value,
           items: item.items && item.items.length > 0 ? item.items : undefined,
-          status: item.confidence < 0.7 ? 'needs_look' : 'draft',
+          status: isUncertain ? 'needs_look' : 'draft',
           source: 'cv',
           confidence: item.confidence,
-          confirmed: false, // FR-02: AJ verifies CV values, never accepts silently
+          confirmed: false,
+          checkReason:
+            item.checkReason ||
+            (reg.typedOnly
+              ? 'Verify spelling before confirming'
+              : item.confidence < 0.75
+                ? 'Low confidence from CV — please check'
+                : undefined),
         };
         next = applyFieldUpdate(next, reg.journey, reg.key, entry);
+        syncedKeys.push(reg.key);
       }
 
       if (parsed.firstJobInferred) {
@@ -530,9 +599,18 @@ export default function App() {
         };
       }
 
-      setCvSummary(parsed.summary || 'Extracted your key background fields for review.');
+      const counts = getImportedReviewCounts(next);
       setState(next);
+      markFieldsSynced(syncedKeys);
+      setHasSavedResume(false);
+      showToast(`Imported ${counts.totalImported} CV details for review`);
+      pushAjMessage(
+        `Here's what I found in ${payload.fileName}: I drafted ${counts.totalImported} cards marked From CV (${counts.checkThisCount} flagged Check this). Let's confirm your Profile Tier 1 cards first before moving to JANZZ.`,
+        'Nothing imported from your CV is confirmed automatically.',
+        ['Confirm my Profile Tier 1 cards', 'Jump to Check this items']
+      );
     } catch (err: unknown) {
+      setState((prev) => ({ ...prev, cvStatus: 'idle' }));
       setCvError(err instanceof Error ? err.message : 'CV upload error');
     } finally {
       setCvLoading(false);
@@ -564,6 +642,14 @@ export default function App() {
     }
   };
 
+  const handlePasteCvText = (text: string) => {
+    processCvPayload({
+      fileName: 'Pasted_CV.txt',
+      mimeType: 'text/plain',
+      textContent: text,
+    });
+  };
+
   const handleUseSampleCv = () => {
     const cfg = MARKET_CONFIG[state.market];
     processCvPayload({
@@ -573,7 +659,6 @@ export default function App() {
     });
   };
 
-  // Start conversational workspace for a journey + tier
   const enterWorkspace = (journey: JourneyType, tier: TierNumber, customMode?: InteractionMode) => {
     const current = stateRef.current;
     const activeJanzz = getActiveJanzz(current);
@@ -588,21 +673,21 @@ export default function App() {
     if (journey === 'profile' && tier === 1) {
       const drafts = Object.values(current.profile.fields).filter((f) => f && f.value && !f.confirmed);
       if (drafts.length > 0) {
-        openingText = `Thanks${targetName ? `, ${targetName}` : ''}! I pre-filled ${drafts.length} profile details from your CV — can you confirm your city, and tap any identifier card to verify via the bottom sheet?`;
-        helperText = 'Tap any card anytime to open the bottom sheet and confirm or edit manually.';
-        replies = ['Confirm all profile drafts', 'Let me review them'];
+        openingText = `Thanks${targetName ? `, ${targetName}` : ''}! I drafted ${drafts.length} profile details from your CV — confirm or edit them on your Tier 1 cards.`;
+        helperText = 'Tap any card to open the bottom sheet and confirm manually.';
+        replies = ['Let me review them'];
       } else {
         openingText =
-          "Let's set up your Profile essentials. Where are you based right now? For your full name and contact, tap those cards to fill them in the bottom sheet.";
-        helperText = 'Your Profile is separate from your job searches and stays reusable.';
+          "Let's set up your Profile essentials. Where are you based right now? Tap Name or Contact cards to verify in the bottom sheet.";
+        helperText = 'Your Profile stays reusable across every JANZZ job search.';
         replies = [`I'm based in ${MARKET_CONFIG[current.market].defaultCity}`];
       }
     } else if (journey === 'janzz' && tier === 1) {
       const drafts = Object.values(activeJanzz.fields).filter((f) => f && f.value && !f.confirmed);
       if (drafts.length > 0) {
-        openingText = `${targetName ? `${targetName}, ` : ''}I drafted your ${activeJanzz.fields.occupation?.value || 'role'} details from your CV. Want to confirm them or adjust your availability and work permit?`;
-        helperText = 'Unconfirmed drafts wait for your verification before matching runs.';
-        replies = ['Confirm my role & skills', 'Available as soon as possible'];
+        openingText = `${targetName ? `${targetName}, ` : ''}I drafted your ${activeJanzz.fields.occupation?.value || 'role'} details from your CV. Review the cards marked From CV or Check this to confirm them.`;
+        helperText = 'Only confirmed fields count toward matching and About me.';
+        replies = ['Available as soon as possible'];
       } else {
         openingText =
           'What kind of work are you looking for, where would you like to work, and what contract type fits you best?';
@@ -679,12 +764,28 @@ export default function App() {
     };
   };
 
-  const applyAjTurnResponse = (ajResp: AjTurnResponse, source: 'voice' | 'typed') => {
+  const applyAjTurnResponse = (
+    ajResp: AjTurnResponse,
+    source: 'voice' | 'typed',
+    detectedLanguage?: AppLanguage
+  ) => {
     const syncedKeys: FieldKey[] = [];
     const currentSnapshot = stateRef.current;
     let next: OnboardingSessionState = { ...currentSnapshot };
 
-    // Apply confirmations detected from conversation
+    // Auto speech-language switch with one-tap revert notice
+    if (
+      detectedLanguage &&
+      SUPPORTED_LANGS.includes(detectedLanguage) &&
+      detectedLanguage !== currentSnapshot.language
+    ) {
+      next.languageAutoNotice = {
+        from: currentSnapshot.language,
+        to: detectedLanguage,
+      };
+      next.language = detectedLanguage;
+    }
+
     if (ajResp.confirmationsDetected && ajResp.confirmationsDetected.length > 0) {
       for (const rawCKey of ajResp.confirmationsDetected) {
         const cKey = normalizeFieldKey(String(rawCKey), next.activeJourney);
@@ -699,22 +800,19 @@ export default function App() {
             ...currentEntry,
             status: 'confirmed',
             confirmed: true,
+            checkReason: undefined,
           });
           syncedKeys.push(reg.key);
         }
       }
     }
 
-    // Apply extracted fields (including opportunistic capture across tiers/journeys! FR-23)
     for (const ext of ajResp.extractedFields || []) {
       const resolvedKey = normalizeFieldKey(String(ext.key), next.activeJourney);
       const reg = resolvedKey ? FIELD_REGISTRY.find((r) => r.key === resolvedKey) : null;
       if (!reg) continue;
-
-      // FR-60: Never accept sensitive fields via voice
       if (reg.sensitivePrivate) continue;
 
-      // FR-31: Identifiers (name, contact, URLs) are verified via manual bottom sheet
       if (reg.typedOnly && (source === 'voice' || ext.isIdentifierAttemptedByVoice)) {
         next = applyFieldUpdate(next, reg.journey, reg.key, {
           key: reg.key,
@@ -744,7 +842,6 @@ export default function App() {
       next = applyFieldUpdate(next, reg.journey, reg.key, entry);
       syncedKeys.push(reg.key);
 
-      // FR-27: Dynamic tiers
       if (ext.indicatesFirstJob) {
         next.janzzs = next.janzzs.map((j) =>
           j.id === next.activeJanzzId ? { ...j, firstJobMode: true } : j
@@ -759,7 +856,6 @@ export default function App() {
           j.id === next.activeJanzzId ? { ...j, vehicleMode: true } : j
         );
       }
-      // FR-63: Minor check
       if (ext.impliesMinor) {
         next = applyFieldUpdate(next, reg.journey, reg.key, {
           ...entry,
@@ -768,7 +864,6 @@ export default function App() {
           flaggedMinorReview: true,
         });
       }
-      // FR-25: Ontology disambiguation chips
       if (ext.needsOntologyDisambiguation) {
         const lower = ext.value.toLowerCase();
         const fallbackTree =
@@ -789,7 +884,6 @@ export default function App() {
           };
         }
       }
-      // FR-44: Two job directions split proposal
       if (ext.twoDirectionsDetected) {
         next.splitProposal = ext.twoDirectionsDetected;
       }
@@ -805,6 +899,7 @@ export default function App() {
 
     next = recomputeTierStatuses(next);
     setState(next);
+    setHasSavedResume(false);
 
     if (syncedKeys.length > 0) {
       markFieldsSynced(syncedKeys);
@@ -819,10 +914,15 @@ export default function App() {
     }
 
     setAjMood('idle');
-    pushAjMessage(ajResp.ajMessage, ajResp.helperText, ajResp.suggestedReplies || []);
+    pushAjMessage(
+      ajResp.ajMessage,
+      ajResp.helperText,
+      ajResp.suggestedReplies || [],
+      next.language
+    );
   };
 
-  // High-accuracy Voice Turn: Audio Blob -> Gemini Transcribe + Extract in 1 round-trip
+  // Voice Turn: Audio Blob -> Gemini Transcribe + Auto Language Detection + Extract
   const handleSendVoiceAudio = async (
     audioBase64: string,
     mimeType: string,
@@ -831,32 +931,33 @@ export default function App() {
     stopSpeech();
     setApiError(null);
     setIsAgentBusy(true);
-    setBusyStageLabel('Transcribing your voice...');
+    setBusyStageLabel('Listening & transcribing...');
     setAjMood('thinking');
 
     const snapshot = stateRef.current;
     const contextPayload = buildAgentContextPayload(snapshot);
 
     try {
-      const resp = await safeFetchJson<{ transcript: string; turn: AjTurnResponse | null }>(
-        '/api/aj/voice-turn',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            audioBase64,
-            mimeType,
-            browserTranscript,
-            inputSource: 'voice',
-            userMessage: browserTranscript || '',
-            ...contextPayload,
-          }),
-        }
-      );
+      const resp = await safeFetchJson<VoiceTurnResponse>('/api/aj/voice-turn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audioBase64,
+          mimeType,
+          browserTranscript,
+          inputSource: 'voice',
+          userMessage: browserTranscript || '',
+          ...contextPayload,
+        }),
+      });
 
       if (!resp.transcript || !resp.turn) {
         setAjMood('idle');
-        setApiError('No clear speech detected — tap to record again or type below.');
+        setState((prev) => ({ ...prev, inputPanelMode: 'type' }));
+        pushAjMessage(
+          "I didn't catch clear speech just now — no worries, I opened Type instead so you can keep going smoothly.",
+          'You can switch back to voice anytime.'
+        );
         return;
       }
 
@@ -868,7 +969,6 @@ export default function App() {
           { id: userTurnId, speaker: 'user', text: resp.transcript, timestamp: Date.now() },
         ],
       }));
-      // Ensure stateRef sees the appended user turn immediately before applyAjTurnResponse runs
       stateRef.current = {
         ...stateRef.current,
         transcript: [
@@ -877,9 +977,10 @@ export default function App() {
         ],
       };
 
-      applyAjTurnResponse(resp.turn, 'voice');
+      applyAjTurnResponse(resp.turn, 'voice', resp.detectedLanguage);
     } catch (err: unknown) {
       setAjMood('idle');
+      setState((prev) => ({ ...prev, inputPanelMode: 'type' }));
       setApiError(err instanceof Error ? err.message : 'Unable to transcribe audio right now.');
     } finally {
       setIsAgentBusy(false);
@@ -887,7 +988,7 @@ export default function App() {
     }
   };
 
-  // Conversational Turn to Gemini (/api/aj/converse)
+  // Conversational Turn (/api/aj/converse)
   const handleSendUserTurn = async (text: string, source: 'voice' | 'typed') => {
     stopSpeech();
     setApiError(null);
@@ -939,6 +1040,79 @@ export default function App() {
     }
   };
 
+  // Generate / Refine About me strictly from confirmed fields (/api/aj/about-me)
+  const handleGenerateAboutMe = async (instruction?: string) => {
+    const current = stateRef.current;
+    const activeJ = getActiveJanzz(current);
+    const { confirmedFields } = getConfirmedAboutMeSources(current, activeJ);
+
+    if (confirmedFields.length === 0) {
+      setAboutMeError('Confirm at least your occupation, skills, or availability first.');
+      return;
+    }
+
+    setAboutMeGenerating(true);
+    setAboutMeError(null);
+
+    try {
+      const resp = await safeFetchJson<AboutMeGenerationResponse>('/api/aj/about-me', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          confirmedFields,
+          currentAboutMe: activeJ.aboutMe?.text,
+          instruction,
+          language: current.language,
+          occupation: activeJ.fields.occupation?.value,
+        }),
+      });
+
+      setState((prev) => ({
+        ...prev,
+        janzzs: prev.janzzs.map((j) =>
+          j.id === prev.activeJanzzId
+            ? {
+                ...j,
+                aboutMe: {
+                  text: resp.aboutMe,
+                  sourceKeys: resp.usedFieldKeys,
+                  accepted: false,
+                  lastInstruction: instruction,
+                },
+              }
+            : j
+        ),
+      }));
+      showToast(instruction ? 'Updated About me per your instruction' : 'Generated About me from confirmed fields');
+    } catch (err: unknown) {
+      setAboutMeError(err instanceof Error ? err.message : 'Unable to generate About me right now.');
+    } finally {
+      setAboutMeGenerating(false);
+    }
+  };
+
+  const openFinishStepForJanzz = (janzzId?: string) => {
+    stopSpeech();
+    const targetId = janzzId || stateRef.current.activeJanzzId;
+    const targetJ = stateRef.current.janzzs.find((j) => j.id === targetId) || getActiveJanzz(stateRef.current);
+
+    setState((prev) => ({
+      ...prev,
+      activeJanzzId: targetJ.id,
+      activeScreen: 'janzz_finish',
+      activeJourney: 'janzz',
+    }));
+
+    if (!targetJ.aboutMe?.text) {
+      const { confirmedFields } = getConfirmedAboutMeSources(stateRef.current, targetJ);
+      if (confirmedFields.length > 0) {
+        window.setTimeout(() => {
+          handleGenerateAboutMe();
+        }, 60);
+      }
+    }
+  };
+
   // Manual edit save (Bottom Sheet)
   const handleSaveManualEdit = (
     key: FieldKey,
@@ -958,7 +1132,7 @@ export default function App() {
     }
 
     setState((prev) => {
-      let next = applyFieldUpdate(prev, journey, key, {
+      const next = applyFieldUpdate(prev, journey, key, {
         key,
         value,
         items,
@@ -967,6 +1141,7 @@ export default function App() {
         confidence: 1,
         confirmed: !flaggedMinor,
         flaggedMinorReview: flaggedMinor,
+        checkReason: undefined,
         meta,
       });
 
@@ -986,11 +1161,10 @@ export default function App() {
     });
 
     markFieldsSynced([key]);
-    showToast(`Saved ${reg.label}`);
+    showToast(`Saved & confirmed ${reg.label}`);
     setManualEditTarget(null);
   };
 
-  // FR-26: Confirm card before EVERY removal
   const executeConfirmedRemoval = () => {
     if (!pendingRemoval) return;
     if (pendingRemoval.type === 'janzz' && pendingRemoval.janzz) {
@@ -1054,10 +1228,13 @@ export default function App() {
     setPendingRemoval(null);
   };
 
-  // FR-34: Two failed recognitions on a field switch that field to manual entry with 1-line reason
   const handleRecordAsrFailure = () => {
     const key = state.listeningTargetKey;
-    if (!key) return;
+    if (!key) {
+      setState((prev) => ({ ...prev, inputPanelMode: 'type' }));
+      pushAjMessage("Let's type this detail right here so onboarding keeps moving smoothly.");
+      return;
+    }
     const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
     const activeJanzz = getActiveJanzz(state);
     const cur =
@@ -1078,19 +1255,20 @@ export default function App() {
     );
 
     if (failures >= 2) {
+      setState((prev) => ({ ...prev, inputPanelMode: 'type' }));
       setManualEditTarget({ journey: reg.journey, key });
       pushAjMessage(
-        `Let’s fill ${reg.label.toLowerCase()} in the bottom sheet so we get it right on the first try.`,
-        'Switched this field to manual entry after 2 speech retries.'
+        `Let’s fill ${reg.label.toLowerCase()} cleanly in the bottom sheet or type below so we get it right on the first try.`,
+        'Switched gracefully to text fallback after speech recognition issues.'
       );
     } else {
+      setState((prev) => ({ ...prev, inputPanelMode: 'type' }));
       pushAjMessage(
-        `I didn’t catch that clearly — feel free to repeat ${reg.label.toLowerCase()} or tap its card to fill manually.`
+        `I didn’t catch ${reg.label.toLowerCase()} clearly — feel free to repeat by voice or type right below.`
       );
     }
   };
 
-  // Start JANZZ #2 (or split JANZZ) with reuse support (FR-16, FR-43, FR-44)
   const handleCreateNewJanzz = (preseedOccupation?: string) => {
     stopSpeech();
     const newIndex = state.janzzs.length + 1;
@@ -1171,7 +1349,6 @@ export default function App() {
     );
   };
 
-  // Ontology chip click handler (FR-25: up to 2 levels)
   const handleSelectOntologyChip = (opt: OntologyChipOption | { id: string; label: string }) => {
     const prompt = state.ontologyPrompt;
     if (!prompt) return;
@@ -1209,133 +1386,10 @@ export default function App() {
   };
 
   const copy = UI_COPY[state.language] || UI_COPY.en;
+  const activeJanzz = getActiveJanzz(state);
 
-  // Screen Routing
   return (
     <>
-      {state.activeScreen === 'lobby' && (
-        <LobbyScreen
-          market={state.market}
-          language={state.language}
-          mode={state.mode}
-          micPermission={state.micPermission}
-          savedSession={savedSession}
-          cvLoading={cvLoading}
-          cvError={cvError}
-          onSelectMarket={(m: MarketCode) => {
-            const validLang = MARKET_CONFIG[m].languages.some((l) => l.code === state.language)
-              ? state.language
-              : MARKET_CONFIG[m].languages[0].code;
-            setState((prev) => ({ ...prev, market: m, language: validLang }));
-          }}
-          onSelectLanguage={(l) => setState((prev) => ({ ...prev, language: l }))}
-          onSelectMode={(mode) => setState((prev) => ({ ...prev, mode }))}
-          onMicStatusChange={(micPermission) =>
-            setState((prev) => ({ ...prev, micPermission }))
-          }
-          onStartFresh={handleStartFresh}
-          onUploadCvFile={handleUploadCvFile}
-          onUseSampleCv={handleUseSampleCv}
-          onResumeSaved={(simulate8h) => {
-            if (!savedSession) return;
-            const restored: OnboardingSessionState = {
-              ...savedSession,
-              mode:
-                savedSession.mode === 'talk' || savedSession.mode === 'fill_myself'
-                  ? savedSession.mode
-                  : 'talk',
-              simulatedHoursElapsed: simulate8h ? 9 : savedSession.simulatedHoursElapsed,
-              activeScreen: 'workspace',
-            };
-            // Re-surface parked questions if 8+ hours simulated (FR-53)
-            if (simulate8h) {
-              const j = getActiveJanzz(restored);
-              const parkedKeys = Object.values(j.fields)
-                .filter((f) => f?.status === 'parked' && (f.deferredCount ?? 0) < 1)
-                .map((f) => f!.key);
-              if (parkedKeys.length > 0) {
-                restored.listeningTargetKey = parkedKeys[0];
-              }
-            }
-            setState(restored);
-            pushAjMessage(
-              simulate8h
-                ? 'Welcome back! Since it’s been over 8 hours, I brought back any skipped items once in case you want to add them now.'
-                : 'Welcome back — everything you shared is saved right where we paused.'
-            );
-          }}
-          onDiscardSaved={() => {
-            clearSavedSession();
-            setSavedSession(null);
-          }}
-        />
-      )}
-
-      {state.activeScreen === 'cv_reading' && (
-        <CvVerificationView
-          state={state}
-          summary={cvSummary}
-          onConfirmField={(journey, key) => {
-            setState((prev) => {
-              const cur =
-                journey === 'profile'
-                  ? prev.profile.fields[key]
-                  : getActiveJanzz(prev).fields[key];
-              if (!cur) return prev;
-              return applyFieldUpdate(prev, journey, key, {
-                ...cur,
-                status: 'confirmed',
-                confirmed: true,
-              });
-            });
-          }}
-          onConfirmAll={() => {
-            setState((prev) => {
-              let next = { ...prev };
-              for (const f of Object.values(prev.profile.fields)) {
-                if (f && f.value) {
-                  next = applyFieldUpdate(next, 'profile', f.key, {
-                    ...f,
-                    status: 'confirmed',
-                    confirmed: true,
-                  });
-                }
-              }
-              const j = getActiveJanzz(prev);
-              for (const f of Object.values(j.fields)) {
-                if (f && f.value) {
-                  next = applyFieldUpdate(next, 'janzz', f.key, {
-                    ...f,
-                    status: 'confirmed',
-                    confirmed: true,
-                  });
-                }
-              }
-              return next;
-            });
-          }}
-          onEditField={(journey, key) => setManualEditTarget({ journey, key })}
-          onProceedWithAj={() => {
-            const pDone = isTierComplete('profile', 1, state);
-            if (pDone) {
-              setState((prev) => ({
-                ...prev,
-                activeScreen: 'chapter_janzz_key',
-                activeJourney: 'janzz',
-                activeTier: 1,
-              }));
-            } else {
-              setState((prev) => ({
-                ...prev,
-                activeScreen: 'chapter_profile',
-                activeJourney: 'profile',
-                activeTier: 1,
-              }));
-            }
-          }}
-        />
-      )}
-
       {state.activeScreen === 'chapter_profile' && (
         <ChapterScreen
           headerTitle="Profile"
@@ -1345,7 +1399,7 @@ export default function App() {
           theme="profile"
           onStart={() => enterWorkspace('profile', 1)}
           onFillMyself={() => enterWorkspace('profile', 1, 'fill_myself')}
-          onBack={() => setState((prev) => ({ ...prev, activeScreen: 'lobby' }))}
+          onBack={() => setState((prev) => ({ ...prev, activeScreen: 'workspace' }))}
           onOpenOverview={() => setState((prev) => ({ ...prev, activeScreen: 'dashboard' }))}
           onOpenHelp={() => enterWorkspace('profile', 1)}
         />
@@ -1404,9 +1458,80 @@ export default function App() {
           busyStageLabel={busyStageLabel}
           ttsEnabled={ttsEnabled}
           apiError={apiError}
+          cvLoading={cvLoading}
+          cvError={cvError}
           actionToast={actionToast}
           justUpdatedKeys={justUpdatedKeys}
           suggestedReplies={suggestedReplies}
+          hasSavedResume={hasSavedResume && Boolean(savedSession)}
+          activeScenarioId={activeScenarioId}
+          onSelectScenario={handleSelectScenario}
+          onResumeSavedSession={(simulate8h) => {
+            if (!savedSession) return;
+            const restored: OnboardingSessionState = {
+              ...savedSession,
+              simulatedHoursElapsed: simulate8h ? 9 : savedSession.simulatedHoursElapsed,
+              activeScreen: 'workspace',
+            };
+            if (simulate8h) {
+              const j = getActiveJanzz(restored);
+              const parkedKeys = Object.values(j.fields)
+                .filter((f) => f?.status === 'parked' && (f.deferredCount ?? 0) < 1)
+                .map((f) => f!.key);
+              if (parkedKeys.length > 0) {
+                restored.listeningTargetKey = parkedKeys[0];
+              }
+            }
+            setState(restored);
+            setHasSavedResume(false);
+            pushAjMessage(
+              simulate8h
+                ? 'Welcome back! Since it’s been over 8 hours, I surfaced your skipped items once in case you want to complete them.'
+                : 'Welcome back — everything you shared is saved right where we paused.'
+            );
+          }}
+          onDismissSavedResume={() => {
+            clearSavedSession();
+            setSavedSession(null);
+            setHasSavedResume(false);
+          }}
+          onSelectMarket={(m: MarketCode) => {
+            const validLang = MARKET_CONFIG[m].languages.some((l) => l.code === state.language)
+              ? state.language
+              : MARKET_CONFIG[m].languages[0].code;
+            setState((prev) => recomputeTierStatuses({ ...prev, market: m, language: validLang }));
+            showToast(`Market switched to ${MARKET_CONFIG[m].name}`);
+          }}
+          onSelectLanguage={(lang) => {
+            setState((prev) => ({
+              ...prev,
+              language: lang,
+              languageAutoNotice: null,
+            }));
+            showToast(`Language switched to ${lang.toUpperCase()}`);
+          }}
+          onDismissLanguageAutoNotice={() =>
+            setState((prev) => ({ ...prev, languageAutoNotice: null }))
+          }
+          onChangeInputPanelMode={(panel) =>
+            setState((prev) => ({ ...prev, inputPanelMode: panel }))
+          }
+          onOpenMicExplainer={() =>
+            setState((prev) => ({ ...prev, showMicExplainer: true }))
+          }
+          onDismissMicExplainer={(fallbackToType) =>
+            setState((prev) => ({
+              ...prev,
+              showMicExplainer: false,
+              inputPanelMode: fallbackToType ? 'type' : prev.inputPanelMode,
+            }))
+          }
+          onMicPermissionChange={(micPermission) =>
+            setState((prev) => ({ ...prev, micPermission }))
+          }
+          onUploadCvFile={handleUploadCvFile}
+          onPasteCvText={handlePasteCvText}
+          onUseSampleCv={handleUseSampleCv}
           onToggleTts={() => {
             if (ttsEnabled) stopSpeech();
             setTtsEnabled((v) => !v);
@@ -1419,7 +1544,7 @@ export default function App() {
             setState((prev) => ({ ...prev, mode }));
             showToast(
               mode === 'fill_myself'
-                ? 'Manual mode active — click any field card to fill it.'
+                ? 'Manual edit mode — tap any card to fill directly.'
                 : 'Talk with AJ mode active.'
             );
           }}
@@ -1456,6 +1581,7 @@ export default function App() {
                 ...cur,
                 status: 'confirmed',
                 confirmed: true,
+                checkReason: undefined,
                 forceTypingReason: undefined,
               })
             );
@@ -1606,9 +1732,28 @@ export default function App() {
                 activeTier: 2,
               }));
               pushAjMessage(
-                'Great — let’s add a few Tier 2 details like your nationality, education level, or portfolio links.'
+                'Great — let’s add Tier 2 details like your nationality, education level, or portfolio links.'
               );
             } else if (choice === 'continue') {
+              // Enforce Tier 1 verification before proceeding to JANZZ
+              const unconfirmedT1 = (['profileName', 'fullName', 'residence', 'contact'] as FieldKey[]).find(
+                (k) => !state.profile.fields[k]?.confirmed || !state.profile.fields[k]?.value?.trim()
+              );
+              if (unconfirmedT1) {
+                const label = FIELD_REGISTRY.find((r) => r.key === unconfirmedT1)?.label || 'Tier 1 card';
+                setState((prev) => ({
+                  ...prev,
+                  activeJourney: 'profile',
+                  activeTier: 1,
+                  listeningTargetKey: unconfirmedT1,
+                }));
+                showToast(`Please confirm ${label} before continuing to JANZZ`);
+                pushAjMessage(
+                  `Let's finish confirming your Profile Tier 1 essentials first — tap Confirm or Edit on ${label}.`,
+                  'Imported CV values stay unconfirmed until you verify them.'
+                );
+                return;
+              }
               setState((prev) => ({
                 ...prev,
                 profile: { ...prev.profile, decisionPoint1: 'continue' },
@@ -1617,7 +1762,6 @@ export default function App() {
                 activeScreen: 'chapter_janzz_key',
               }));
             } else {
-              // Later leaves DP1 pending (FR-14, FR-52)
               setState((prev) => ({
                 ...prev,
                 profile: { ...prev.profile, decisionPoint1: 'pending' },
@@ -1658,15 +1802,17 @@ export default function App() {
             if (choice === 'accepted') {
               setState((prev) => ({ ...prev, activeTier: 3 }));
               pushAjMessage(
-                'Tier 3 is open — add achievements, earlier jobs, or browse at your own pace.'
+                'Tier 3 is open — add achievements, earlier jobs, or move forward to JANZZ Finish & About me anytime.'
               );
             } else {
-              setState((prev) => ({
-                ...prev,
-                activeScreen: prev.activeJourney === 'profile' ? 'chapter_janzz_key' : 'matches',
-              }));
+              if (state.activeJourney === 'profile') {
+                setState((prev) => ({ ...prev, activeScreen: 'chapter_janzz_key' }));
+              } else {
+                openFinishStepForJanzz();
+              }
             }
           }}
+          onOpenFinishStep={() => openFinishStepForJanzz()}
           onReuseFromFirstJanzz={handleReuseFromFirstJanzz}
           onDismissReusePrompt={() => {}}
           onAddJanzz={() => handleCreateNewJanzz()}
@@ -1684,6 +1830,135 @@ export default function App() {
         />
       )}
 
+      {state.activeScreen === 'janzz_finish' && (
+        <JanzzFinishView
+          state={state}
+          isGenerating={aboutMeGenerating}
+          error={aboutMeError}
+          onGenerateAboutMe={handleGenerateAboutMe}
+          onUpdateAboutMeText={(text) => {
+            setState((prev) => ({
+              ...prev,
+              janzzs: prev.janzzs.map((j) =>
+                j.id === prev.activeJanzzId
+                  ? {
+                      ...j,
+                      aboutMe: {
+                        text,
+                        sourceKeys: j.aboutMe?.sourceKeys || [],
+                        accepted: false,
+                        lastInstruction: j.aboutMe?.lastInstruction,
+                      },
+                    }
+                  : j
+              ),
+            }));
+          }}
+          onAcceptAboutMe={(accepted) => {
+            setState((prev) => ({
+              ...prev,
+              janzzs: prev.janzzs.map((j) =>
+                j.id === prev.activeJanzzId && j.aboutMe
+                  ? {
+                      ...j,
+                      finishSkipped: false,
+                      aboutMe: {
+                        ...j.aboutMe,
+                        accepted,
+                        acceptedAt: accepted ? Date.now() : undefined,
+                      },
+                    }
+                  : j
+              ),
+            }));
+            if (accepted) {
+              showToast('About me accepted & saved');
+            }
+          }}
+          onUpdateCoverPhoto={(cover: CoverPhotoConfig) => {
+            setState((prev) => ({
+              ...prev,
+              janzzs: prev.janzzs.map((j) =>
+                j.id === prev.activeJanzzId ? { ...j, coverPhoto: cover } : j
+              ),
+            }));
+          }}
+          onEditField={(journey, key) => setManualEditTarget({ journey, key })}
+          onBackToWorkspace={() =>
+            setState((prev) => ({
+              ...prev,
+              activeScreen: 'workspace',
+              activeJourney: 'janzz',
+              activeTier: 3,
+            }))
+          }
+          onContinueToReview={() =>
+            setState((prev) => ({
+              ...prev,
+              activeScreen: 'janzz_review',
+            }))
+          }
+          onSkipToMatches={() => {
+            setState((prev) => ({
+              ...prev,
+              janzzs: prev.janzzs.map((j) =>
+                j.id === prev.activeJanzzId
+                  ? { ...j, finishSkipped: true, publishStatus: 'draft' }
+                  : j
+              ),
+              activeScreen: 'matches',
+            }));
+            showToast('Saved as Draft — Finishing touches card added to Matches');
+          }}
+        />
+      )}
+
+      {state.activeScreen === 'janzz_review' && (
+        <JanzzReviewView
+          state={state}
+          onEditField={(journey, key) => setManualEditTarget({ journey, key })}
+          onEditFinishStep={() => openFinishStepForJanzz()}
+          onPublishJanzz={() => {
+            setState((prev) => ({
+              ...prev,
+              janzzs: prev.janzzs.map((j) =>
+                j.id === prev.activeJanzzId
+                  ? {
+                      ...j,
+                      publishStatus: 'published',
+                      publishedAt: Date.now(),
+                      finishSkipped: false,
+                    }
+                  : j
+              ),
+            }));
+            showToast('JANZZ published & active for employer matching!');
+          }}
+          onSaveAsDraft={() => {
+            setState((prev) => ({
+              ...prev,
+              janzzs: prev.janzzs.map((j) =>
+                j.id === prev.activeJanzzId
+                  ? { ...j, publishStatus: 'draft', publishedAt: undefined }
+                  : j
+              ),
+            }));
+            showToast('Saved JANZZ as Draft');
+          }}
+          onBackToWorkspace={() =>
+            setState((prev) => ({
+              ...prev,
+              activeScreen: 'workspace',
+              activeJourney: 'janzz',
+              activeTier: 1,
+            }))
+          }
+          onViewMatches={() =>
+            setState((prev) => ({ ...prev, activeScreen: 'matches' }))
+          }
+        />
+      )}
+
       {state.activeScreen === 'matches' && (
         <MatchesView
           state={state}
@@ -1697,6 +1972,14 @@ export default function App() {
           }
           onCreateSecondJanzz={() => handleCreateNewJanzz()}
           onOpenDashboard={() => setState((prev) => ({ ...prev, activeScreen: 'dashboard' }))}
+          onOpenFinishStep={(janzzId) => openFinishStepForJanzz(janzzId)}
+          onOpenReviewStep={(janzzId) =>
+            setState((prev) => ({
+              ...prev,
+              activeJanzzId: janzzId,
+              activeScreen: 'janzz_review',
+            }))
+          }
           onAnswerDp3Later={() =>
             setState((prev) => ({
               ...prev,
@@ -1735,6 +2018,14 @@ export default function App() {
               activeScreen: 'matches',
             }))
           }
+          onOpenFinishStep={(janzzId) => openFinishStepForJanzz(janzzId)}
+          onOpenReviewStep={(janzzId) =>
+            setState((prev) => ({
+              ...prev,
+              activeJanzzId: janzzId,
+              activeScreen: 'janzz_review',
+            }))
+          }
           onAddJanzz={() => handleCreateNewJanzz()}
           onRequestDeleteJanzz={(janzz) =>
             setPendingRemoval({
@@ -1748,11 +2039,12 @@ export default function App() {
             setSavedSession(state);
             setState((prev) => ({ ...prev, activeScreen: 'paused' }));
           }}
-          onReturnLobby={() => {
-            saveSession(state);
-            setSavedSession(state);
-            setState((prev) => ({ ...prev, activeScreen: 'lobby' }));
-          }}
+          onReturnToConversation={() =>
+            setState((prev) => ({
+              ...prev,
+              activeScreen: 'workspace',
+            }))
+          }
         />
       )}
 
@@ -1763,7 +2055,7 @@ export default function App() {
             Progress saved safely
           </h1>
           <p className="mt-2 max-w-md text-sm text-white/90">
-            You can close anytime and pick up right where you paused. Any unanswered decision point or parked item will be waiting cleanly.
+            You can close anytime and pick up right where you paused. Any unanswered decision point or draft JANZZ remains saved.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <button
@@ -1778,24 +2070,25 @@ export default function App() {
               onClick={() => {
                 saveSession(state);
                 setSavedSession(state);
-                setState((prev) => ({ ...prev, activeScreen: 'lobby' }));
+                setHasSavedResume(true);
+                setState((prev) => ({ ...prev, activeScreen: 'workspace' }));
               }}
               className="min-h-[46px] cursor-pointer rounded-lg border border-white/35 bg-white/10 px-5 text-sm font-semibold text-white hover:bg-white/20"
             >
-              Return to Lobby (test resume)
+              Return to conversation
             </button>
           </div>
         </div>
       )}
 
-      {/* Manual Edit Bottom Sheet (FR-36) */}
+      {/* Manual Edit Bottom Sheet */}
       {manualEditTarget && (
         <ManualEditModal
           fieldKey={manualEditTarget.key}
           entry={
             manualEditTarget.journey === 'profile'
               ? state.profile.fields[manualEditTarget.key]
-              : getActiveJanzz(state).fields[manualEditTarget.key]
+              : activeJanzz.fields[manualEditTarget.key]
           }
           market={state.market}
           residenceValue={state.profile.fields.residence?.value}
@@ -1804,7 +2097,7 @@ export default function App() {
         />
       )}
 
-      {/* Confirm Card for EVERY Removal (FR-26) */}
+      {/* Confirm Card for EVERY Removal */}
       {pendingRemoval && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"

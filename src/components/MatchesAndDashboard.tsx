@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   Circle,
   Clock,
+  FileText,
+  Globe,
   MapPin,
   Plus,
   User,
@@ -20,6 +22,8 @@ import {
   computeDynamicMatches,
   generateJanzzTitle,
   getActiveJanzz,
+  getFinishingTouchesStatus,
+  getImportedReviewCounts,
 } from '../utils/onboardingEngine';
 import { AjMascot } from './AjMascot';
 
@@ -116,11 +120,69 @@ export const DecisionPointCard: React.FC<DecisionPointCardProps> = ({
   );
 };
 
+interface FinishingTouchesCardProps {
+  janzz: JanzzRecord;
+  onOpenFinish: (janzzId: string) => void;
+  onOpenReview: (janzzId: string) => void;
+}
+
+const FinishingTouchesCard: React.FC<FinishingTouchesCardProps> = ({
+  janzz,
+  onOpenFinish,
+  onOpenReview,
+}) => {
+  const status = getFinishingTouchesStatus(janzz);
+  if (!status.hasPending) return null;
+
+  return (
+    <div className="rounded-2xl border border-[#36A8B8]/40 bg-[#EFFAFD] p-5">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#0C587C]">
+            <FileText className="h-4 w-4 text-[#177F9B]" />
+            <span>Finishing touches · {generateJanzzTitle(janzz)}</span>
+          </div>
+          <h2 className="mt-1 font-display text-base font-bold text-slate-900">
+            Your JANZZ is still a Draft — wrap up About me & publish when ready
+          </h2>
+          <p className="mt-1 text-xs text-slate-600">
+            Remaining: {status.pendingLabels.join(' · ')}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2 shrink-0">
+          {status.needsAboutMe ? (
+            <button
+              type="button"
+              onClick={() => onOpenFinish(janzz.id)}
+              className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#177F9B] px-4 text-xs font-semibold text-white hover:bg-[#116880]"
+            >
+              <span>Complete Finish step</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onOpenReview(janzz.id)}
+              className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#177F9B] px-4 text-xs font-semibold text-white hover:bg-[#116880]"
+            >
+              <span>Review & publish</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 interface MatchesViewProps {
   state: OnboardingSessionState;
   onBackToJanzz: () => void;
   onCreateSecondJanzz: () => void;
   onOpenDashboard: () => void;
+  onOpenFinishStep: (janzzId: string) => void;
+  onOpenReviewStep: (janzzId: string) => void;
   onAnswerDp3Later: () => void;
 }
 
@@ -129,6 +191,8 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
   onBackToJanzz,
   onCreateSecondJanzz,
   onOpenDashboard,
+  onOpenFinishStep,
+  onOpenReviewStep,
   onAnswerDp3Later,
 }) => {
   const janzz = getActiveJanzz(state);
@@ -171,7 +235,8 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
             <AjMascot variant="avatar" mood="happy" />
             <div>
               <p className="text-xs font-medium text-white/80">
-                {generateJanzzTitle(janzz)}
+                {generateJanzzTitle(janzz)} ·{' '}
+                {janzz.publishStatus === 'published' ? 'Published' : 'Draft'}
               </p>
               <h1 className="font-display text-2xl font-bold text-white">
                 {minimumViableMet
@@ -189,12 +254,19 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
           </button>
         </div>
 
+        {/* Persistent Finishing Touches Card when Finish step / Publish is pending */}
+        <FinishingTouchesCard
+          janzz={janzz}
+          onOpenFinish={onOpenFinishStep}
+          onOpenReview={onOpenReviewStep}
+        />
+
         {unconfirmedCount > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
               <span>
-                {unconfirmedCount} draft field(s) are unconfirmed and excluded from matching until verified.
+                {unconfirmedCount} draft / Check this field(s) excluded from matching until verified.
               </span>
             </div>
             <button
@@ -290,10 +362,12 @@ interface DashboardViewProps {
   onEditProfile: (tier: TierNumber) => void;
   onEditJanzz: (janzzId: string, tier: TierNumber) => void;
   onViewMatches: (janzzId: string) => void;
+  onOpenFinishStep: (janzzId: string) => void;
+  onOpenReviewStep: (janzzId: string) => void;
   onAddJanzz: () => void;
   onRequestDeleteJanzz: (janzz: JanzzRecord) => void;
   onPauseSession: () => void;
-  onReturnLobby: () => void;
+  onReturnToConversation: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -301,11 +375,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onEditProfile,
   onEditJanzz,
   onViewMatches,
+  onOpenFinishStep,
+  onOpenReviewStep,
   onAddJanzz,
   onRequestDeleteJanzz,
   onPauseSession,
-  onReturnLobby,
+  onReturnToConversation,
 }) => {
+  const activeJanzz = getActiveJanzz(state);
+  const reviewCounts = getImportedReviewCounts(state, activeJanzz);
+
   return (
     <div className="min-h-screen bg-[#F4F8FA]">
       <header className="border-b border-slate-200 bg-white">
@@ -331,7 +410,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-8">
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-8">
+        {/* Persistent Finishing Touches Card if any active JANZZ has pending finish/publish */}
+        <FinishingTouchesCard
+          janzz={activeJanzz}
+          onOpenFinish={onOpenFinishStep}
+          onOpenReview={onOpenReviewStep}
+        />
+
+        {/* Imported review count notice */}
+        {reviewCounts.unconfirmedCount > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+            <div className="flex items-center gap-2">
+              <FileText className="h-4 w-4 shrink-0 text-amber-700" />
+              <span>
+                {reviewCounts.unconfirmedCount} imported / unconfirmed detail(s) waiting for review
+                {reviewCounts.checkThisCount > 0 ? ` (${reviewCounts.checkThisCount} marked Check this)` : ''}.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onReturnToConversation}
+              className="cursor-pointer font-semibold underline"
+            >
+              Review with AJ
+            </button>
+          </div>
+        )}
+
         {/* Single Profile Card */}
         <section className="rounded-2xl border border-slate-200 bg-white p-6">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -387,16 +493,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </h2>
             <button
               type="button"
-              onClick={onReturnLobby}
-              className="cursor-pointer text-xs font-medium text-slate-500 hover:text-slate-800 hover:underline"
+              onClick={onReturnToConversation}
+              className="cursor-pointer text-xs font-medium text-[#177F9B] hover:underline"
             >
-              Back to Lobby
+              Back to AJ conversation
             </button>
           </div>
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {state.janzzs.map((j) => {
               const { matches, minimumViableMet } = computeDynamicMatches(state, j);
+              const isPublished = j.publishStatus === 'published';
               return (
                 <div
                   key={j.id}
@@ -406,9 +513,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5">
                         <Briefcase className="h-5 w-5 text-[#177F9B]" />
-                        <h3 className="font-display text-base font-bold text-slate-900">
-                          {generateJanzzTitle(j)}
-                        </h3>
+                        <div>
+                          <h3 className="font-display text-base font-bold text-slate-900">
+                            {generateJanzzTitle(j)}
+                          </h3>
+                          <span
+                            className={`inline-flex items-center gap-1 text-xs font-medium ${
+                              isPublished ? 'text-emerald-700' : 'text-amber-800'
+                            }`}
+                          >
+                            {isPublished ? (
+                              <>
+                                <Globe className="h-3 w-3" />
+                                <span>Published</span>
+                              </>
+                            ) : (
+                              <>
+                                <FileText className="h-3 w-3" />
+                                <span>Draft</span>
+                              </>
+                            )}
+                          </span>
+                        </div>
                       </div>
                       {state.janzzs.length > 1 && (
                         <button
@@ -421,7 +547,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       )}
                     </div>
 
-                    <p className="mt-1 text-xs text-slate-500">
+                    <p className="mt-2 text-xs text-slate-500">
                       {j.fields.contractType?.value || 'Contract pending'} ·{' '}
                       {j.fields.desiredWorkPlace?.value || 'Place pending'}
                     </p>
@@ -432,19 +558,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </div>
 
                   <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
-                    <button
-                      type="button"
-                      onClick={() => onEditJanzz(j.id, 1)}
-                      className="flex min-h-[40px] cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <span>Continue with AJ</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onEditJanzz(j.id, 1)}
+                        className="flex min-h-[38px] cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <span>Continue with AJ</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenReviewStep(j.id)}
+                        className="min-h-[38px] cursor-pointer rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        {isPublished ? 'Review' : 'Finish & Publish'}
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onClick={() => onViewMatches(j.id)}
                       disabled={!minimumViableMet}
-                      className="min-h-[40px] cursor-pointer rounded-lg bg-[#177F9B] px-3.5 text-xs font-semibold text-white hover:bg-[#116880] disabled:cursor-not-allowed disabled:opacity-45"
+                      className="min-h-[38px] cursor-pointer rounded-lg bg-[#177F9B] px-3.5 text-xs font-semibold text-white hover:bg-[#116880] disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       {minimumViableMet ? `View ${matches.length} matches` : 'Tier 1 needed'}
                     </button>

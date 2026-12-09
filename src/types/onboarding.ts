@@ -70,6 +70,7 @@ export interface FieldEntry {
   deferredCount?: number;
   failureCount?: number;
   forceTypingReason?: string;
+  checkReason?: string;
   flaggedMinorReview?: boolean;
   meta?: {
     availabilityType?: 'asap' | 'specific_date' | '';
@@ -90,6 +91,24 @@ export interface ProfileState {
   extrasGate: 'unreached' | 'pending' | 'accepted' | 'later';
 }
 
+export interface AboutMeDraft {
+  text: string;
+  sourceKeys: FieldKey[];
+  accepted: boolean;
+  acceptedAt?: number;
+  lastInstruction?: string;
+}
+
+export interface CoverPhotoConfig {
+  dataUrl?: string;
+  presetId?: string;
+  label?: string;
+  zoom: number;
+  offsetX: number;
+  offsetY: number;
+  skipped: boolean;
+}
+
 export interface JanzzRecord {
   id: string;
   index: number;
@@ -102,6 +121,11 @@ export interface JanzzRecord {
   firstJobMode: boolean;
   vehicleMode: boolean;
   reusedFromJanzzId?: string;
+  aboutMe?: AboutMeDraft | null;
+  coverPhoto?: CoverPhotoConfig | null;
+  publishStatus: 'draft' | 'published';
+  publishedAt?: number;
+  finishSkipped?: boolean;
   createdAt: number;
 }
 
@@ -115,12 +139,12 @@ export interface ChatCaptionTurn {
 }
 
 export type ActiveScreen =
-  | 'lobby'
-  | 'cv_reading'
+  | 'workspace'
   | 'chapter_profile'
   | 'chapter_janzz_key'
   | 'chapter_janzz_contract'
-  | 'workspace'
+  | 'janzz_finish'
+  | 'janzz_review'
   | 'matches'
   | 'dashboard'
   | 'paused';
@@ -161,6 +185,12 @@ export interface AjTurnResponse {
   suggestedReplies: string[];
 }
 
+export interface VoiceTurnResponse {
+  transcript: string;
+  detectedLanguage?: AppLanguage;
+  turn: AjTurnResponse | null;
+}
+
 export interface CvExtractionResponse {
   summary: string;
   candidateName?: string;
@@ -169,10 +199,17 @@ export interface CvExtractionResponse {
     value: string;
     items?: string[];
     confidence: number;
+    needsCheck?: boolean;
+    checkReason?: string;
   }>;
   detectedDirections?: string[];
   firstJobInferred?: boolean;
   vehicleInferred?: boolean;
+}
+
+export interface AboutMeGenerationResponse {
+  aboutMe: string;
+  usedFieldKeys: FieldKey[];
 }
 
 export interface JobMatchItem {
@@ -189,14 +226,37 @@ export interface JobMatchItem {
   postedAgo: string;
 }
 
+export type PrototypeScenarioId =
+  | 'fresh_entry'
+  | 'cv_parsing'
+  | 'cv_imported'
+  | 'imported_review'
+  | 'mic_explainer'
+  | 'mic_denied'
+  | 'mid_conversation'
+  | 'pending_dp'
+  | 'tier_complete'
+  | 'about_me_edit'
+  | 'pending_finishing'
+  | 'draft_janzz'
+  | 'published_janzz';
+
 export interface OnboardingSessionState {
   sessionId: string;
   market: MarketCode;
   language: AppLanguage;
   mode: InteractionMode;
+  inputPanelMode: 'voice' | 'type';
   micPermission: 'unknown' | 'granted' | 'denied' | 'unavailable';
+  showMicExplainer: boolean;
   consentAccepted: boolean;
+  cvStatus: 'idle' | 'parsing' | 'imported';
   cvUploadedName?: string;
+  cvSummary?: string;
+  languageAutoNotice?: {
+    from: AppLanguage;
+    to: AppLanguage;
+  } | null;
   activeScreen: ActiveScreen;
   activeJourney: JourneyType;
   activeTier: TierNumber;

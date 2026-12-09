@@ -5,9 +5,11 @@ import dotenv from 'dotenv';
 import {
   extractReadableError,
   handleConverse,
+  handleGenerateAboutMe,
   handleHealth,
   handleParseCv,
   handleVoiceTurn,
+  type AboutMeBody,
   type ConverseBody,
   type ParseCvBody,
   type VoiceTurnBody,
@@ -29,13 +31,13 @@ app.get('/api/health', (_req, res) => {
   res.status(result.status).json(result.body);
 });
 
-// Parse uploaded CV (text, PDF, or image) BEFORE AJ onboarding call (FR-02)
+// Parse uploaded or pasted CV BEFORE / during AJ onboarding
 app.post('/api/aj/parse-cv', async (req, res) => {
   const result = await handleParseCv(req.body as ParseCvBody);
   res.status(result.status).json(result.body);
 });
 
-// High-accuracy Voice Turn: Gemini Audio Transcription + Fast Agent Extraction in 1 round-trip
+// Voice Turn: Gemini Audio Transcription + Language Auto-Detect + Extraction
 app.post('/api/aj/voice-turn', async (req, res) => {
   const result = await handleVoiceTurn(req.body as VoiceTurnBody);
   res.status(result.status).json(result.body);
@@ -44,6 +46,12 @@ app.post('/api/aj/voice-turn', async (req, res) => {
 // Text / Quick-Reply Conversational Turn
 app.post('/api/aj/converse', async (req, res) => {
   const result = await handleConverse(req.body as ConverseBody);
+  res.status(result.status).json(result.body);
+});
+
+// JANZZ Finish Step: Confirmed-only "About me" generation & instruction editing
+app.post('/api/aj/about-me', async (req, res) => {
+  const result = await handleGenerateAboutMe(req.body as AboutMeBody);
   res.status(result.status).json(result.body);
 });
 

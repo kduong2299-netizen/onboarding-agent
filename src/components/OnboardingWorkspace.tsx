@@ -1,12 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   Check,
+  CheckCircle2,
+  ChevronDown,
   ChevronLeft,
+  ChevronUp,
   Clock,
+  FileText,
+  Globe,
   HelpCircle,
-  LayoutGrid,
+  Keyboard,
+  Layers,
   List,
   Loader2,
   Lock,
@@ -14,14 +21,18 @@ import {
   MicOff,
   Monitor,
   PauseCircle,
+  Pencil,
   Plus,
   Send,
+  ShieldCheck,
   SkipBack,
   Smartphone,
   Smile,
   Square,
+  Upload,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   FIELD_REGISTRY,
@@ -29,23 +40,37 @@ import {
   UI_COPY,
 } from '../data/fieldRegistry';
 import {
+  AppLanguage,
   FieldEntry,
   FieldKey,
   InteractionMode,
   JourneyType,
+  MarketCode,
   OnboardingSessionState,
   OntologyChipOption,
+  PrototypeScenarioId,
   TierNumber,
 } from '../types/onboarding';
 import {
+  PROTOTYPE_SCENARIOS,
   generateJanzzTitle,
   getActiveJanzz,
   getFieldsForJourneyTier,
+  getImportedReviewCounts,
   isTierComplete,
 } from '../utils/onboardingEngine';
 import { AjMascot } from './AjMascot';
 import { FieldCard } from './FieldCard';
 import { DecisionPointCard, TierCheckmarks } from './MatchesAndDashboard';
+
+const ALL_LANGUAGES: Array<{ code: AppLanguage; label: string; short: string }> = [
+  { code: 'en', label: 'English', short: 'EN' },
+  { code: 'id', label: 'Bahasa Indonesia', short: 'ID' },
+  { code: 'vi', label: 'Tiếng Việt', short: 'VI' },
+  { code: 'de', label: 'Deutsch', short: 'DE' },
+  { code: 'fr', label: 'Français', short: 'FR' },
+  { code: 'it', label: 'Italiano', short: 'IT' },
+];
 
 interface OnboardingWorkspaceProps {
   state: OnboardingSessionState;
@@ -55,9 +80,26 @@ interface OnboardingWorkspaceProps {
   busyStageLabel: string | null;
   ttsEnabled: boolean;
   apiError: string | null;
+  cvLoading: boolean;
+  cvError: string | null;
   actionToast: string | null;
   justUpdatedKeys: FieldKey[];
   suggestedReplies: string[];
+  hasSavedResume: boolean;
+  activeScenarioId: PrototypeScenarioId;
+  onSelectScenario: (id: PrototypeScenarioId) => void;
+  onResumeSavedSession: (simulate8h?: boolean) => void;
+  onDismissSavedResume: () => void;
+  onSelectMarket: (market: MarketCode) => void;
+  onSelectLanguage: (lang: AppLanguage) => void;
+  onDismissLanguageAutoNotice: () => void;
+  onChangeInputPanelMode: (panel: 'voice' | 'type') => void;
+  onOpenMicExplainer: () => void;
+  onDismissMicExplainer: (fallbackToType: boolean) => void;
+  onMicPermissionChange: (perm: OnboardingSessionState['micPermission']) => void;
+  onUploadCvFile: (file: File) => void;
+  onPasteCvText: (text: string) => void;
+  onUseSampleCv: () => void;
   onToggleTts: () => void;
   onBargeIn: () => void;
   onSendUserTurn: (text: string, source: 'voice' | 'typed') => void;
@@ -81,6 +123,7 @@ interface OnboardingWorkspaceProps {
   onAnswerDp1: (choice: 'detail' | 'continue' | 'later') => void;
   onAnswerDp2: (choice: 'detail' | 'matches' | 'later') => void;
   onAnswerExtrasGate: (choice: 'accepted' | 'later') => void;
+  onOpenFinishStep: () => void;
   onReuseFromFirstJanzz: () => void;
   onDismissReusePrompt: () => void;
   onAddJanzz: () => void;
@@ -108,9 +151,26 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   busyStageLabel,
   ttsEnabled,
   apiError,
+  cvLoading,
+  cvError,
   actionToast,
   justUpdatedKeys,
   suggestedReplies,
+  hasSavedResume,
+  activeScenarioId,
+  onSelectScenario,
+  onResumeSavedSession,
+  onDismissSavedResume,
+  onSelectMarket,
+  onSelectLanguage,
+  onDismissLanguageAutoNotice,
+  onChangeInputPanelMode,
+  onOpenMicExplainer,
+  onDismissMicExplainer,
+  onMicPermissionChange,
+  onUploadCvFile,
+  onPasteCvText,
+  onUseSampleCv,
   onToggleTts,
   onBargeIn,
   onSendUserTurn,
@@ -134,6 +194,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   onAnswerDp1,
   onAnswerDp2,
   onAnswerExtrasGate,
+  onOpenFinishStep,
   onReuseFromFirstJanzz,
   onDismissReusePrompt,
   onAddJanzz,
@@ -148,8 +209,14 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   const [liveTranscript, setLiveTranscript] = useState('');
   const [micNote, setMicNote] = useState<string | null>(null);
   const [mobilePreview, setMobilePreview] = useState(false);
+  const [mobileCanvasOpen, setMobileCanvasOpen] = useState(false);
   const [showOverviewDrawer, setShowOverviewDrawer] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
+  const [showLanguageMenu, setShowLanguageMenu] = useState(false);
+  const [showScenarioMenu, setShowScenarioMenu] = useState(false);
+  const [showPasteCv, setShowPasteCv] = useState(false);
+  const [pastedCvText, setPastedCvText] = useState('');
+  const [cvCardExpanded, setCvCardExpanded] = useState(true);
   const [reuseBannerDismissed, setReuseBannerDismissed] = useState(false);
 
   const isRecordingRef = useRef(false);
@@ -163,15 +230,33 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   const committedTranscriptRef = useRef('');
   const sessionTranscriptRef = useRef('');
   const manualStopRef = useRef(false);
+  const cvFileInputRef = useRef<HTMLInputElement>(null);
+  const typeInputRef = useRef<HTMLInputElement>(null);
 
   const copy = UI_COPY[state.language] || UI_COPY.en;
   const activeJanzz = getActiveJanzz(state);
   const lastAjTurn = [...state.transcript].reverse().find((t) => t.speaker === 'aj');
   const lastUserTurn = [...state.transcript].reverse().find((t) => t.speaker === 'user');
+  const reviewCounts = getImportedReviewCounts(state, activeJanzz);
 
   useEffect(() => {
     isRecordingRef.current = isRecording;
   }, [isRecording]);
+
+  useEffect(() => {
+    if (state.cvStatus === 'imported') {
+      setCvCardExpanded(false);
+    } else if (state.cvStatus === 'idle') {
+      setCvCardExpanded(true);
+    }
+  }, [state.cvStatus]);
+
+  useEffect(() => {
+    if (state.inputPanelMode === 'type') {
+      const t = window.setTimeout(() => typeInputRef.current?.focus(), 80);
+      return () => window.clearTimeout(t);
+    }
+  }, [state.inputPanelMode]);
 
   const cleanupAudioHardware = () => {
     if (rafRef.current) {
@@ -214,7 +299,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
     };
   }, []);
 
-  // Recording elapsed seconds + safety 60s pause (FR-33)
   useEffect(() => {
     if (!isRecording) {
       setRecordSeconds(0);
@@ -239,7 +323,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
       .join(' ')
       .trim();
 
-  // Optional parallel Web Speech API for live preview text while MediaRecorder captures high-fidelity audio
   const startOptionalSpeechHint = () => {
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionLike;
@@ -276,7 +359,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
       };
 
       rec.onerror = () => {
-        // Silent — MediaRecorder + Gemini 3.5 Transcribe is primary
+        // MediaRecorder + Gemini voice-turn is primary
       };
 
       rec.onend = () => {
@@ -318,7 +401,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
         mediaRecorderRef.current = null;
 
         if (blob.size < 300 && !browserHint) {
-          setMicNote('No audio detected — tap to record again or type below.');
+          setMicNote('No clear audio detected — tap to record again or use Type instead.');
           return;
         }
 
@@ -329,7 +412,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
           if (base64 || browserHint) {
             onSendVoiceAudio(base64, mimeType, browserHint);
           } else {
-            setMicNote('Could not read audio clip — please try again or type below.');
+            setMicNote('Could not read audio clip — please try again or use Type instead.');
           }
         };
         reader.readAsDataURL(blob);
@@ -343,16 +426,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
     }
   };
 
-  const handleToggleRecord = async () => {
-    if (isAgentBusy) return;
-
-    // Tap #2: Stop recording and send captured speech to Gemini
-    if (isRecordingRef.current) {
-      stopAndSendRecording();
-      return;
-    }
-
-    // Tap #1: Instant barge-in if AJ is speaking, then start MediaRecorder + live meter
+  const beginLiveRecording = async () => {
     if (isSpeaking) {
       onBargeIn();
     }
@@ -363,15 +437,17 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
     setLiveTranscript('');
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setMicNote('Microphone is unavailable in this browser — type below or switch to Fill manually.');
+      onMicPermissionChange('unavailable');
+      onChangeInputPanelMode('type');
+      setMicNote('Microphone is unavailable in this browser — switched smoothly to Type instead.');
       return;
     }
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      onMicPermissionChange('granted');
       streamRef.current = stream;
 
-      // Live Web Audio meter for instant visual feedback
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -420,8 +496,27 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
       startOptionalSpeechHint();
     } catch {
       cleanupAudioHardware();
-      setMicNote('Microphone access was blocked — you can type below or switch to Fill manually.');
+      onMicPermissionChange('denied');
+      onChangeInputPanelMode('type');
+      setMicNote('Microphone access was blocked — you can type right here without losing progress.');
     }
+  };
+
+  // v4 Mic button: shows explainer ONLY on first press when micPermission === 'unknown'
+  const handleMicPress = async () => {
+    if (isAgentBusy) return;
+
+    if (isRecordingRef.current) {
+      stopAndSendRecording();
+      return;
+    }
+
+    if (state.micPermission === 'unknown' && !state.showMicExplainer) {
+      onOpenMicExplainer();
+      return;
+    }
+
+    await beginLiveRecording();
   };
 
   const handleSendText = (e: React.FormEvent) => {
@@ -430,6 +525,31 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
     if (isSpeaking) onBargeIn();
     onSendUserTurn(textInput.trim(), 'typed');
     setTextInput('');
+  };
+
+  const handleFocusNextUnconfirmed = () => {
+    // Prioritize Check this / Tier 1 unconfirmed items
+    const checkProfile = Object.values(state.profile.fields).find(
+      (f) => f && f.value && !f.confirmed
+    );
+    const checkJanzz = Object.values(activeJanzz.fields).find(
+      (f) => f && f.value && !f.confirmed
+    );
+    const target =
+      state.activeJourney === 'profile'
+        ? checkProfile || checkJanzz
+        : checkJanzz || checkProfile;
+
+    if (target) {
+      const reg = FIELD_REGISTRY.find((r) => r.key === target.key);
+      if (reg) {
+        onSwitchJourneyTier(reg.journey, reg.defaultTier);
+        onFocusTarget(reg.key);
+      }
+    }
+    if (mobilePreview || window.innerWidth < 1024) {
+      setMobileCanvasOpen(true);
+    }
   };
 
   const currentFields = getFieldsForJourneyTier(
@@ -464,40 +584,524 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
         : ajMood;
 
   const formatDuration = (s: number) => `0:${String(s).padStart(2, '0')}`;
+  const currentLangMeta = ALL_LANGUAGES.find((l) => l.code === state.language) || ALL_LANGUAGES[0];
+
+  const groupedScenarios = PROTOTYPE_SCENARIOS.reduce<Record<string, typeof PROTOTYPE_SCENARIOS>>(
+    (acc, item) => {
+      if (!acc[item.group]) acc[item.group] = [];
+      acc[item.group].push(item);
+      return acc;
+    },
+    {}
+  );
+
+  // Shared structured Field Canvas body for Desktop column & Mobile Bottom-Sheet
+  const renderCanvasBody = () => (
+    <div className="flex-1 space-y-5 p-4 sm:p-6 lg:p-8">
+      {actionToast && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-[#36A8B8]/40 bg-[#EFFAFD] px-4 py-2.5 text-xs font-semibold text-[#0C587C]"
+        >
+          <Check className="h-4 w-4 shrink-0 text-[#177F9B]" />
+          <span>{actionToast}</span>
+        </div>
+      )}
+
+      {/* Tier 1 CV Verification Guidance Banner */}
+      {reviewCounts.tier1UnconfirmedCvCount > 0 && state.activeTier === 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <div>
+              <p className="font-semibold">
+                Tier 1 review needed ({reviewCounts.tier1UnconfirmedCvCount}{' '}
+                {reviewCounts.tier1UnconfirmedCvCount === 1 ? 'card' : 'cards'} unconfirmed)
+              </p>
+              <p className="mt-0.5 text-amber-900/90">
+                Imported and sensitive details are never confirmed automatically. Confirm or edit each Tier 1 card before proceeding.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleFocusNextUnconfirmed}
+            className="min-h-[34px] shrink-0 cursor-pointer rounded-lg border border-amber-400/70 bg-white px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+          >
+            Jump to next card
+          </button>
+        </div>
+      )}
+
+      {/* Journey & Tier Segmented Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
+        <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+          <button
+            type="button"
+            onClick={() => onSwitchJourneyTier('profile', 1)}
+            className={`min-h-[36px] cursor-pointer rounded-md px-3 text-xs font-semibold transition-all active:scale-[0.97] whitespace-nowrap shrink-0 ${
+              state.activeJourney === 'profile'
+                ? 'bg-white text-[#0C587C] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            1. Profile {profileT1Ready ? '✓' : ''}
+          </button>
+          <button
+            type="button"
+            onClick={() => onSwitchJourneyTier('janzz', 1)}
+            className={`min-h-[36px] cursor-pointer rounded-md px-3 text-xs font-semibold transition-all active:scale-[0.97] whitespace-nowrap shrink-0 ${
+              state.activeJourney === 'janzz'
+                ? 'bg-white text-[#0C587C] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            2. JANZZ #{activeJanzz.index} {janzzT1Ready ? '✓' : ''}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+          {([1, 2, 3] as TierNumber[]).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => onSwitchJourneyTier(state.activeJourney, t)}
+              className={`min-h-[36px] cursor-pointer rounded-md px-3 text-xs font-semibold transition-all active:scale-[0.97] whitespace-nowrap shrink-0 ${
+                state.activeTier === t
+                  ? 'bg-[#177F9B] text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Tier {t}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Dynamic Tier Context Line + Review Count */}
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+        <span>Market: {MARKET_CONFIG[state.market].name}</span>
+        <span aria-hidden="true">·</span>
+        <span>
+          {state.market === 'CH' ? 'Oral language in Tier 1' : 'Oral language in Tier 2'}
+        </span>
+        {reviewCounts.totalImported > 0 && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="font-medium text-[#0C587C]">
+              {reviewCounts.totalImported} From CV
+              {reviewCounts.unconfirmedCount > 0
+                ? ` (${reviewCounts.unconfirmedCount} to review)`
+                : ' (all confirmed)'}
+            </span>
+          </>
+        )}
+        {activeJanzz.firstJobMode && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="font-medium text-[#0C587C]">
+              First-job mode active (Education in Tier 1)
+            </span>
+          </>
+        )}
+        {activeJanzz.vehicleMode && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="font-medium text-[#0C587C]">
+              Vehicle/machine field promoted to Tier 1
+            </span>
+          </>
+        )}
+      </div>
+
+      {/* JANZZ #2 Reuse Question */}
+      {showReuseQuestion && (
+        <div className="rounded-2xl border border-[#177F9B]/35 bg-white p-5 shadow-xs">
+          <p className="text-xs font-semibold text-[#177F9B]">
+            Fast start for JANZZ #{activeJanzz.index}
+          </p>
+          <h3 className="mt-1 font-display text-base font-bold text-slate-900">
+            Reuse your work permit, oral languages, and education from JANZZ #1?
+          </h3>
+          <p className="mt-1 text-xs text-slate-600">
+            So AJ only asks what’s different for this job search.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onReuseFromFirstJanzz}
+              className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#177F9B] px-4 text-xs font-semibold text-white hover:bg-[#116880] active:scale-[0.98]"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>Yes, reuse shared fields</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setReuseBannerDismissed(true);
+                onDismissReusePrompt();
+              }}
+              className="min-h-[40px] cursor-pointer rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 active:scale-[0.98]"
+            >
+              Ask fresh
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Decision Point 1 */}
+      {state.activeJourney === 'profile' &&
+        state.activeTier === 1 &&
+        profileT1Ready &&
+        state.profile.decisionPoint1 !== 'continue' && (
+          <DecisionPointCard
+            title="Profile essentials are ready — add more detail, or continue to your JANZZ?"
+            description="Your core Profile is saved. Tier 2 adds street/canton, nationality, education level, links, and a photo."
+            effortText="~2 min for Tier 2"
+            primaryLabel="Continue to your JANZZ"
+            secondaryLabel="Add more detail (Tier 2)"
+            onPrimary={() => onAnswerDp1('continue')}
+            onSecondary={() => onAnswerDp1('detail')}
+            onLater={() => onAnswerDp1('later')}
+          />
+        )}
+
+      {/* Decision Point 2 */}
+      {state.activeJourney === 'janzz' &&
+        state.activeTier === 1 &&
+        janzzT1Ready && (
+          <DecisionPointCard
+            title="Core search is complete — add more detail, or see your job matches?"
+            description="You have enough confirmed details for matching. Adding Tier 2 sharpens ranking or lets you wrap up your Finish & About me step."
+            effortText="~3 min for Tier 2"
+            primaryLabel="See your job matches"
+            secondaryLabel="Add more detail (Tier 2)"
+            onPrimary={() => onAnswerDp2('matches')}
+            onSecondary={() => onAnswerDp2('detail')}
+            onLater={() => onAnswerDp2('later')}
+          />
+        )}
+
+      {/* Softer Extras Gate after Tier 2 */}
+      {state.activeTier === 2 &&
+        isTierComplete(state.activeJourney, 2, state, activeJanzz) && (
+          <DecisionPointCard
+            title="Tier 2 details look great — want to explore optional Tier 3 extras?"
+            description="Tier 3 covers achievements, earlier jobs, and optional personal items — or jump straight to Finish & About me."
+            effortText="Optional · ~2 min"
+            primaryLabel={
+              state.activeJourney === 'profile'
+                ? 'Continue to JANZZ'
+                : 'Finish & About me'
+            }
+            secondaryLabel="Open Tier 3 extras"
+            onPrimary={() =>
+              state.activeJourney === 'profile'
+                ? onAnswerDp1('continue')
+                : onOpenFinishStep()
+            }
+            onSecondary={() => onAnswerExtrasGate('accepted')}
+            onLater={() => onAnswerExtrasGate('later')}
+          />
+        )}
+
+      {/* JANZZ Finish & About me CTA after Tier 3 */}
+      {state.activeJourney === 'janzz' && state.activeTier === 3 && (
+        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[#177F9B]/35 bg-[#EFFAFD] p-5 sm:flex-row sm:items-center">
+          <div>
+            <p className="text-xs font-semibold text-[#0C587C]">Next step · JANZZ Finish</p>
+            <h3 className="mt-0.5 font-display text-base font-bold text-slate-900">
+              Generate your About me & optional cover photo
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Uses confirmed facts only. Review and accept before publishing your JANZZ.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenFinishStep}
+            className="flex min-h-[42px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[#177F9B] px-4 text-xs font-semibold text-white hover:bg-[#116880]"
+          >
+            <span>Open Finish step</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Regular Field Cards */}
+      <div className="space-y-3.5">
+        {regularFields.map((reg) => (
+          <FieldCard
+            key={reg.key}
+            registry={reg}
+            entry={fieldsStore[reg.key]}
+            isListeningTarget={state.listeningTargetKey === reg.key}
+            isJustUpdated={justUpdatedKeys.includes(reg.key)}
+            residenceSuggestion={residenceVal}
+            onFocusTarget={onFocusTarget}
+            onConfirmDraft={onConfirmDraft}
+            onQuickSaveTyped={onQuickSaveTyped}
+            onParkField={onParkField}
+            onOpenManualEdit={onOpenManualEdit}
+            onRequestRemoveValue={onRequestRemoveValue}
+            onAttachMockFile={onAttachMockFile}
+            onChooseSensitivePreferNot={onChooseSensitivePreferNot}
+          />
+        ))}
+      </div>
+
+      {/* Dedicated Optional · Private Zone in Tier 3 */}
+      {privateFields.length > 0 && (
+        <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-100/80 p-5">
+          <div className="flex items-start gap-2.5">
+            <Lock className="mt-0.5 h-4 w-4 text-slate-600" />
+            <div>
+              <h3 className="font-display text-sm font-bold text-slate-900">
+                Optional · private
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-600">
+                AJ never asks these by voice. “Prefer not to say” is always an equal choice.
+              </p>
+            </div>
+          </div>
+          <div className="mt-4 space-y-3">
+            {privateFields.map((reg) => (
+              <FieldCard
+                key={reg.key}
+                registry={reg}
+                entry={fieldsStore[reg.key]}
+                isListeningTarget={false}
+                isJustUpdated={justUpdatedKeys.includes(reg.key)}
+                onFocusTarget={onFocusTarget}
+                onConfirmDraft={onConfirmDraft}
+                onQuickSaveTyped={onQuickSaveTyped}
+                onParkField={onParkField}
+                onOpenManualEdit={onOpenManualEdit}
+                onRequestRemoveValue={onRequestRemoveValue}
+                onAttachMockFile={onAttachMockFile}
+                onChooseSensitivePreferNot={onChooseSensitivePreferNot}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Primary Canvas Continue Action */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+        <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+          <Clock className="h-3.5 w-3.5" />
+          <span>Confirmed details autosave automatically</span>
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {state.activeJourney === 'janzz' && janzzT1Ready && (
+            <button
+              type="button"
+              onClick={onOpenFinishStep}
+              className="flex min-h-[46px] cursor-pointer items-center gap-2 rounded-lg border border-[#177F9B] bg-white px-4 text-xs font-semibold text-[#0C587C] hover:bg-[#EFFAFD]"
+            >
+              <span>Finish & About me</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (state.activeJourney === 'profile') {
+                onAnswerDp1('continue');
+              } else if (state.activeTier === 3) {
+                onOpenFinishStep();
+              } else {
+                onAnswerDp2('matches');
+              }
+            }}
+            className="flex min-h-[46px] cursor-pointer items-center gap-2 rounded-lg bg-[#36A8B8] px-6 text-sm font-semibold text-white shadow-xs transition-all hover:bg-[#2B93A3] active:scale-[0.98]"
+          >
+            <span>
+              {state.activeJourney === 'profile'
+                ? 'Continue to JANZZ'
+                : state.activeTier === 3
+                  ? 'Continue to Finish'
+                  : 'See job matches'}
+            </span>
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F4F8FA]">
-      {/* Top Bar */}
+      {/* Top Navigation Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:px-6">
+          {/* Left: Brand + Context + Language Chip */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={onOpenDashboard}
               className="flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 active:scale-95"
-              aria-label="Back to dashboard"
+              aria-label="Open Dashboard"
             >
               <ChevronLeft className="h-5 w-5" />
             </button>
             <span className="font-display text-base font-bold text-[#0C587C] whitespace-nowrap shrink-0">
               JANZZ
             </span>
-            <span className="hidden text-xs text-slate-500 sm:inline truncate">
+            <span className="hidden text-xs text-slate-500 md:inline truncate">
               {state.activeJourney === 'profile'
                 ? `Profile · Tier ${state.activeTier}`
                 : `${generateJanzzTitle(activeJanzz)} · Tier ${state.activeTier}`}
             </span>
+
+            {/* Visible Language Selector Chip */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLanguageMenu((v) => !v);
+                  setShowScenarioMenu(false);
+                }}
+                aria-expanded={showLanguageMenu}
+                className="flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-800 hover:border-[#36A8B8] hover:bg-white whitespace-nowrap shrink-0"
+              >
+                <Globe className="h-3.5 w-3.5 text-[#177F9B]" />
+                <span>{currentLangMeta.short}</span>
+                <ChevronDown className="h-3 w-3 text-slate-400" />
+              </button>
+
+              {showLanguageMenu && (
+                <div className="absolute left-0 top-11 z-50 w-64 rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
+                  <p className="text-[11px] font-semibold text-slate-500">
+                    Voice & UI language (one-tap switch)
+                  </p>
+                  <div className="mt-2 grid grid-cols-2 gap-1.5">
+                    {ALL_LANGUAGES.map((lang) => (
+                      <button
+                        key={lang.code}
+                        type="button"
+                        onClick={() => {
+                          onSelectLanguage(lang.code);
+                          setShowLanguageMenu(false);
+                        }}
+                        className={`min-h-[34px] cursor-pointer rounded-lg border px-2 text-left text-xs font-medium ${
+                          state.language === lang.code
+                            ? 'border-[#177F9B] bg-[#EFFAFD] font-semibold text-[#0C587C]'
+                            : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {lang.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-[11px] font-semibold text-slate-500">
+                    Market rules
+                  </p>
+                  <div className="mt-1.5 flex gap-1.5">
+                    {(['CH', 'ID', 'VN'] as MarketCode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => {
+                          onSelectMarket(m);
+                          setShowLanguageMenu(false);
+                        }}
+                        className={`min-h-[32px] flex-1 cursor-pointer rounded-lg border text-xs font-semibold ${
+                          state.market === m
+                            ? 'border-[#177F9B] bg-[#177F9B] text-white'
+                            : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Imported Review Counter */}
+            {reviewCounts.unconfirmedCount > 0 && (
+              <button
+                type="button"
+                onClick={handleFocusNextUnconfirmed}
+                className="hidden sm:inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
+              >
+                <FileText className="h-3.5 w-3.5 text-amber-700" />
+                <span className="font-mono tabular-nums">
+                  {reviewCounts.unconfirmedCount} to review
+                </span>
+                {reviewCounts.checkThisCount > 0 && (
+                  <span className="text-amber-700">
+                    · {reviewCounts.checkThisCount} Check this
+                  </span>
+                )}
+              </button>
+            )}
           </div>
 
-          {/* Tier Checkmarks */}
-          <div className="hidden xl:flex items-center gap-5 text-slate-700">
+          {/* Center: Tier Checkmarks (no percentages) */}
+          <div className="hidden xl:flex items-center gap-4 text-slate-700 shrink-0">
             <TierCheckmarks label="Profile" tiers={state.profile.tierStatus} />
             <span className="h-4 w-px bg-slate-200" aria-hidden="true" />
             <TierCheckmarks label={`JANZZ #${activeJanzz.index}`} tiers={activeJanzz.tierStatus} />
           </div>
 
-          {/* Right Controls */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right Controls: Prototype States Switcher, Desktop/Mobile Preview, Add JANZZ, Pause */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Prototype States Selector */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowScenarioMenu((v) => !v);
+                  setShowLanguageMenu(false);
+                }}
+                aria-expanded={showScenarioMenu}
+                className="flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 hover:border-[#36A8B8] hover:bg-white whitespace-nowrap shrink-0"
+              >
+                <Layers className="h-3.5 w-3.5 text-[#177F9B]" />
+                <span className="hidden sm:inline">Prototype States</span>
+                <ChevronDown className="h-3 w-3 text-slate-400" />
+              </button>
+
+              {showScenarioMenu && (
+                <div className="absolute right-0 top-11 z-50 max-h-[75vh] w-72 overflow-y-auto rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
+                  <p className="text-[11px] font-semibold text-slate-500">
+                    Jump to any PRD v4 interactive state
+                  </p>
+                  <div className="mt-2 space-y-3">
+                    {Object.entries(groupedScenarios).map(([group, items]) => (
+                      <div key={group}>
+                        <p className="text-[11px] font-bold text-[#0C587C]">{group}</p>
+                        <div className="mt-1 space-y-1">
+                          {items.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                onSelectScenario(item.id);
+                                setShowScenarioMenu(false);
+                              }}
+                              className={`flex min-h-[34px] w-full cursor-pointer items-center justify-between rounded-lg px-2.5 text-left text-xs ${
+                                activeScenarioId === item.id
+                                  ? 'bg-[#EFFAFD] font-semibold text-[#0C587C]'
+                                  : 'text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <span>{item.label}</span>
+                              {activeScenarioId === item.id && (
+                                <Check className="h-3.5 w-3.5 text-[#177F9B]" />
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="hidden lg:flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
               <button
                 type="button"
@@ -524,7 +1128,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
             <button
               type="button"
               onClick={onAddJanzz}
-              className="hidden sm:flex min-h-[38px] cursor-pointer items-center gap-1 rounded-lg border border-[#177F9B]/30 bg-[#177F9B]/8 px-3 text-xs font-semibold text-[#0C587C] transition-all hover:bg-[#177F9B]/15 active:scale-[0.98] whitespace-nowrap shrink-0"
+              className="hidden md:flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-[#177F9B]/30 bg-[#177F9B]/8 px-2.5 text-xs font-semibold text-[#0C587C] transition-all hover:bg-[#177F9B]/15 active:scale-[0.98] whitespace-nowrap shrink-0"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Add JANZZ</span>
@@ -533,7 +1137,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
             <button
               type="button"
               onClick={onPauseAndSave}
-              className="flex min-h-[38px] cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 transition-all hover:bg-slate-50 active:scale-[0.98] whitespace-nowrap shrink-0"
+              className="flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 transition-all hover:bg-slate-50 active:scale-[0.98] whitespace-nowrap shrink-0"
             >
               <PauseCircle className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Pause</span>
@@ -544,60 +1148,103 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
 
       {/* Main Responsive Workspace */}
       <div
-        className={`mx-auto flex w-full flex-1 flex-col ${
+        className={`relative mx-auto flex w-full flex-1 flex-col ${
           mobilePreview
-            ? 'my-4 max-w-[410px] overflow-hidden rounded-[32px] border-4 border-slate-900 bg-white shadow-2xl'
+            ? 'my-4 max-w-[420px] overflow-hidden rounded-[32px] border-4 border-slate-900 bg-white shadow-2xl'
             : 'max-w-7xl lg:grid lg:grid-cols-12'
         }`}
       >
-        {/* STAGE COLUMN (Talk with AJ / Fill manually switch, AJ Orb, Captions, Record Toggle) */}
+        {/* CONVERSATION-FIRST STAGE COLUMN */}
         <section
           className={`janzz-stage-gradient flex flex-col justify-between text-white ${
             mobilePreview
-              ? 'p-4'
-              : 'p-5 sm:p-6 lg:col-span-5 lg:min-h-[calc(100vh-3.5rem)] lg:sticky lg:top-14 lg:max-h-[calc(100vh-3.5rem)]'
+              ? 'min-h-[760px] p-4'
+              : 'min-h-[calc(100vh-3.5rem)] p-4 sm:p-6 lg:col-span-5 lg:sticky lg:top-14 lg:max-h-[calc(100vh-3.5rem)]'
           }`}
         >
-          {/* 2-Option Mode Toggle (Talk with AJ / Fill manually) & Voice Output Toggle */}
+          {/* Top Stage Controls: Talk / Edit manually + Voice toggle */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1 rounded-lg bg-black/20 p-1">
-              {(
-                [
-                  { id: 'talk', label: 'Talk with AJ', Icon: Mic },
-                  { id: 'fill_myself', label: 'Fill manually', Icon: LayoutGrid },
-                ] as const
-              ).map(({ id, label, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => onChangeMode(id)}
-                  className={`flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-all active:scale-[0.97] whitespace-nowrap shrink-0 ${
-                    state.mode === id
-                      ? 'bg-white text-[#0C587C] shadow-xs'
-                      : 'text-white/85 hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{label}</span>
-                </button>
-              ))}
+              <button
+                type="button"
+                onClick={() => onChangeMode('talk')}
+                className={`flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                  state.mode === 'talk'
+                    ? 'bg-white text-[#0C587C] shadow-xs'
+                    : 'text-white/85 hover:text-white'
+                }`}
+              >
+                <Mic className="h-3.5 w-3.5" />
+                <span>Talk with AJ</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeMode('fill_myself');
+                  if (mobilePreview || window.innerWidth < 1024) {
+                    setMobileCanvasOpen(true);
+                  }
+                }}
+                className={`flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                  state.mode === 'fill_myself'
+                    ? 'bg-white text-[#0C587C] shadow-xs'
+                    : 'text-white/85 hover:text-white'
+                }`}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                <span>{copy.editManually}</span>
+              </button>
             </div>
 
             <button
               type="button"
               onClick={onToggleTts}
-              className="flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-medium text-white transition-all hover:bg-white/20 active:scale-[0.97]"
-              title="Toggle voice audio / captions-only"
+              className="flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-medium text-white transition-all hover:bg-white/20"
+              title="Toggle voice readout"
             >
               {ttsEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
               <span>{ttsEnabled ? 'Voice on' : 'Muted'}</span>
             </button>
           </div>
 
-          {/* Center Stage */}
-          <div className="my-4 flex-1 overflow-y-auto janzz-scroll space-y-4 pr-1">
+          {/* Scrollable Conversation & CV Stage Body */}
+          <div className="my-3 flex-1 overflow-y-auto janzz-scroll space-y-3.5 pr-1">
+            {/* Optional Saved Session Resume Banner */}
+            {hasSavedResume && (
+              <div className="rounded-xl border border-white/30 bg-[#0A4A6B]/85 p-3.5 text-xs text-white">
+                <p className="font-semibold">Saved progress found on this device</p>
+                <p className="mt-0.5 text-white/80">
+                  Pick up right where you left off or keep starting fresh here.
+                </p>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onResumeSavedSession(false)}
+                    className="min-h-[34px] cursor-pointer rounded-lg bg-white px-3 text-xs font-bold text-[#0C587C]"
+                  >
+                    Resume session
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onResumeSavedSession(true)}
+                    className="min-h-[34px] cursor-pointer rounded-lg border border-white/30 px-2.5 text-xs font-medium text-white"
+                  >
+                    Simulate 8h return
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onDismissSavedResume}
+                    className="min-h-[34px] cursor-pointer px-2 text-xs text-white/75 underline"
+                  >
+                    Start fresh
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Mascot (compact on mobile/mobilePreview) */}
             {!mobilePreview && (
-              <div className="flex justify-center">
+              <div className="flex justify-center py-1">
                 <AjMascot
                   variant="stage"
                   mood={effectiveMood}
@@ -608,7 +1255,43 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
               </div>
             )}
 
-            {/* Figma Signature Conversational AJ Speech Card */}
+            {/* Speech Auto-Detected Language Switch Banner */}
+            {state.languageAutoNotice && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-200/45 bg-[#0A4A6B]/90 px-3.5 py-2.5 text-xs text-white">
+                <span>
+                  Detected{' '}
+                  <strong>
+                    {ALL_LANGUAGES.find((l) => l.code === state.languageAutoNotice?.to)?.label ||
+                      state.languageAutoNotice.to}
+                  </strong>{' '}
+                  · switched automatically
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (state.languageAutoNotice) {
+                        onSelectLanguage(state.languageAutoNotice.from);
+                      }
+                      onDismissLanguageAutoNotice();
+                    }}
+                    className="cursor-pointer rounded bg-white/20 px-2 py-1 text-[11px] font-semibold text-white hover:bg-white/30"
+                  >
+                    Switch back to {state.languageAutoNotice.from.toUpperCase()}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onDismissLanguageAutoNotice}
+                    className="cursor-pointer text-white/75 hover:text-white"
+                    aria-label="Dismiss language notice"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* AJ Greeting / Speech Card (Clean rounded border, zero thick left stripe) */}
             <div className="flex items-start gap-3">
               <AjMascot
                 variant="avatar"
@@ -617,12 +1300,12 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                   if (isSpeaking) onBargeIn();
                 }}
               />
-              <div className="flex-1 rounded-r-xl rounded-bl-xl border border-white/20 border-l-[3px] border-l-white bg-white/15 p-4 backdrop-blur-sm">
+              <div className="flex-1 rounded-xl border border-white/25 bg-white/15 p-4 backdrop-blur-sm">
                 <p className="font-display text-sm font-bold leading-snug text-white sm:text-base">
                   {state.mode === 'fill_myself'
-                    ? 'Manual mode active — click any field card on the right to open the bottom sheet and fill it directly.'
+                    ? 'Manual edit mode — tap any card on the right (or open cards below on mobile) to fill fields directly.'
                     : lastAjTurn?.text ||
-                      'Tell me a bit about yourself or what role you are looking for.'}
+                      "Hi, I'm AJ! Tell me where you're based and what role you're looking for — or drop your CV below."}
                 </p>
                 {state.mode !== 'fill_myself' && lastAjTurn?.helperText && (
                   <p className="mt-2 text-xs leading-relaxed text-white/85">
@@ -633,7 +1316,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={onBargeIn}
-                    className="mt-2.5 cursor-pointer rounded bg-white/20 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/30 active:scale-95"
+                    className="mt-2.5 cursor-pointer rounded bg-white/20 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/30"
                   >
                     Tap to interrupt AJ
                   </button>
@@ -641,7 +1324,152 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
               </div>
             </div>
 
-            {/* Optimistic Last User Message + Instant Busy Indicator */}
+            {/* "Here's what I found" Summary Card after CV import */}
+            {state.cvStatus === 'imported' && (
+              <div className="rounded-xl border border-white/30 bg-white p-4 text-slate-900 shadow-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#0C587C]">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <span>Here’s what I found · {state.cvUploadedName || 'Your CV'}</span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded border border-[#177F9B]/25 bg-[#EFFAFD] px-2 py-0.5 text-[11px] font-semibold text-[#0C587C]">
+                    <FileText className="h-3 w-3" />
+                    <span>From CV</span>
+                  </span>
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-slate-700">
+                  {state.cvSummary ||
+                    'I drafted your Profile and JANZZ cards marked From CV. Nothing is confirmed automatically — review Tier 1 items before continuing.'}
+                </p>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
+                  <span className="font-medium text-slate-600">
+                    {reviewCounts.totalImported} imported ·{' '}
+                    <span className="text-amber-800 font-semibold">
+                      {reviewCounts.unconfirmedCount} awaiting confirmation
+                    </span>
+                    {reviewCounts.checkThisCount > 0
+                      ? ` (${reviewCounts.checkThisCount} Check this)`
+                      : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleFocusNextUnconfirmed}
+                    className="cursor-pointer font-semibold text-[#177F9B] hover:underline"
+                  >
+                    Review Tier 1 cards
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Pinned CV Upload & Paste Card (Inline in conversation) */}
+            <div className="rounded-xl border border-white/25 bg-[#0A4A6B]/65 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <FileText className="h-4 w-4 text-cyan-200 shrink-0" />
+                  <span>
+                    {state.cvStatus === 'parsing' || cvLoading
+                      ? `Reading ${state.cvUploadedName || 'your CV'}...`
+                      : state.cvStatus === 'imported'
+                        ? `CV imported (${state.cvUploadedName || 'file'})`
+                        : 'Skip typing — upload or paste your CV'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCvCardExpanded((v) => !v)}
+                  className="flex items-center gap-1 cursor-pointer text-[11px] font-medium text-cyan-100 hover:text-white"
+                >
+                  <span>{cvCardExpanded ? 'Hide' : 'Replace / paste'}</span>
+                  {cvCardExpanded ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+
+              {(state.cvStatus === 'parsing' || cvLoading) && (
+                <div className="mt-3 flex items-center gap-2.5 rounded-lg border border-white/20 bg-black/20 p-3 text-xs text-white">
+                  <Loader2 className="h-4 w-4 animate-spin text-cyan-200 shrink-0" />
+                  <span>
+                    Extracting Profile essentials and JANZZ search details into draft cards...
+                  </span>
+                </div>
+              )}
+
+              {cvError && (
+                <div className="mt-2.5 rounded-lg border border-amber-300/60 bg-amber-950/60 p-2.5 text-xs text-amber-100">
+                  {cvError}
+                </div>
+              )}
+
+              {cvCardExpanded && state.cvStatus !== 'parsing' && !cvLoading && (
+                <div className="mt-3 space-y-2.5">
+                  <input
+                    ref={cvFileInputRef}
+                    type="file"
+                    accept=".pdf,.txt,.md,.png,.jpg,.jpeg"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) onUploadCvFile(f);
+                    }}
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => cvFileInputRef.current?.click()}
+                      className="flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/30 bg-white/15 px-3 text-xs font-semibold text-white hover:bg-white/25"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>Upload CV</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowPasteCv((v) => !v)}
+                      className="flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/30 bg-white/15 px-3 text-xs font-semibold text-white hover:bg-white/25"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      <span>{showPasteCv ? 'Cancel paste' : 'Paste CV text'}</span>
+                    </button>
+                  </div>
+
+                  {showPasteCv && (
+                    <div className="space-y-2">
+                      <textarea
+                        rows={4}
+                        value={pastedCvText}
+                        onChange={(e) => setPastedCvText(e.target.value)}
+                        placeholder="Paste plain text from your CV or resume here..."
+                        className="w-full rounded-lg border border-white/30 bg-white p-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={!pastedCvText.trim()}
+                        onClick={() => {
+                          onPasteCvText(pastedCvText.trim());
+                          setShowPasteCv(false);
+                        }}
+                        className="min-h-[36px] w-full cursor-pointer rounded-lg bg-white px-3 text-xs font-bold text-[#0C587C] hover:bg-slate-100 disabled:opacity-45"
+                      >
+                        Parse pasted CV
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={onUseSampleCv}
+                    className="w-full cursor-pointer text-left text-[11px] font-medium text-cyan-100 underline-offset-2 hover:text-white hover:underline"
+                  >
+                    Try realistic {MARKET_CONFIG[state.market].name} sample CV ({MARKET_CONFIG[state.market].sampleCvLabel})
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Last User Turn & Busy Indicator */}
             {(lastUserTurn || isAgentBusy) && state.mode === 'talk' && (
               <div className="space-y-2">
                 {lastUserTurn && (
@@ -677,7 +1505,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                     type="button"
                     disabled={isAgentBusy}
                     onClick={() => onSendUserTurn(lastUserTurn.text, 'typed')}
-                    className="shrink-0 cursor-pointer rounded-md border border-amber-200/40 bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/25 active:scale-95 disabled:opacity-50"
+                    className="shrink-0 cursor-pointer rounded-md border border-amber-200/40 bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/25 disabled:opacity-50"
                   >
                     Retry
                   </button>
@@ -685,7 +1513,65 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
               </div>
             )}
 
-            {/* Ontology Disambiguation Chips (FR-25) */}
+            {/* Microphone Permission Explainer (ONLY shown when user first presses mic) */}
+            {state.showMicExplainer && (
+              <div className="rounded-xl border border-white/35 bg-white p-4 text-slate-900 shadow-lg">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#EFFAFD] text-[#177F9B]">
+                    <ShieldCheck className="h-5 w-5" />
+                  </div>
+                  <div className="flex-1">
+                    <h3 className="font-display text-sm font-bold text-slate-900">
+                      Allow microphone to speak with AJ?
+                    </h3>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                      Your voice audio is used only for live transcription in your chosen language and is never saved. You can type instead anytime.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          onDismissMicExplainer(false);
+                          await beginLiveRecording();
+                        }}
+                        className="flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#177F9B] px-3.5 text-xs font-semibold text-white hover:bg-[#116880]"
+                      >
+                        <Mic className="h-3.5 w-3.5" />
+                        <span>Allow microphone & speak</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDismissMicExplainer(true)}
+                        className="min-h-[38px] cursor-pointer rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        Use Type instead
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Mic Denied / Unavailable Calm Fallback */}
+            {(state.micPermission === 'denied' || state.micPermission === 'unavailable') && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/25 bg-black/25 px-3.5 py-2.5 text-xs text-white">
+                <div className="flex items-center gap-2">
+                  <MicOff className="h-4 w-4 text-cyan-200 shrink-0" />
+                  <span>
+                    Microphone isn’t enabled — type below or tap Edit manually anytime.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => beginLiveRecording()}
+                  className="cursor-pointer font-semibold text-cyan-200 underline"
+                >
+                  Retry mic
+                </button>
+              </div>
+            )}
+
+            {/* Ontology Disambiguation Chips */}
             {state.ontologyPrompt && (
               <div className="rounded-xl border border-white/30 bg-[#0A4A6B]/85 p-3.5">
                 <p className="text-xs font-semibold text-cyan-100">
@@ -702,7 +1588,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => onSelectOntologyChip(opt)}
-                      className="min-h-[38px] cursor-pointer rounded-lg border border-white/35 bg-white/15 px-3 py-1.5 text-xs font-semibold text-white transition-all hover:bg-white hover:text-[#0C587C] active:scale-[0.97]"
+                      className="min-h-[38px] cursor-pointer rounded-lg border border-white/35 bg-white/15 px-3 py-1.5 text-xs font-semibold text-white transition-all hover:bg-white hover:text-[#0C587C]"
                     >
                       {opt.label}
                     </button>
@@ -710,7 +1596,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={onKeepRawOntology}
-                    className="min-h-[38px] cursor-pointer rounded-lg border border-cyan-200/40 px-3 py-1.5 text-xs font-medium text-cyan-100 hover:bg-white/15 active:scale-[0.97]"
+                    className="min-h-[38px] cursor-pointer rounded-lg border border-cyan-200/40 px-3 py-1.5 text-xs font-medium text-cyan-100 hover:bg-white/15"
                   >
                     Keep “{state.ontologyPrompt.rawValue}”
                   </button>
@@ -725,7 +1611,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
               </div>
             )}
 
-            {/* Two-Directions Split Proposal (FR-44) */}
+            {/* Two-Directions Split Proposal */}
             {state.splitProposal && (
               <div className="rounded-xl border border-white/30 bg-[#0A4A6B]/85 p-3.5">
                 <p className="text-xs font-bold text-white">Two job directions detected</p>
@@ -737,14 +1623,14 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={onAcceptSplitJanzz}
-                    className="min-h-[38px] cursor-pointer rounded-lg bg-white px-3 text-xs font-bold text-[#0C587C] active:scale-[0.97]"
+                    className="min-h-[38px] cursor-pointer rounded-lg bg-white px-3 text-xs font-bold text-[#0C587C]"
                   >
                     Split into 2 JANZZs
                   </button>
                   <button
                     type="button"
                     onClick={onDismissSplitJanzz}
-                    className="min-h-[38px] cursor-pointer rounded-lg border border-white/30 px-3 text-xs font-medium text-white active:scale-[0.97]"
+                    className="min-h-[38px] cursor-pointer rounded-lg border border-white/30 px-3 text-xs font-medium text-white"
                   >
                     Keep combined
                   </button>
@@ -752,7 +1638,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
               </div>
             )}
 
-            {/* Derived Social Tag Confirmation Card (FR-61) */}
+            {/* Derived Social Tag Confirmation Card */}
             {state.socialTagProposal && (
               <div className="rounded-xl border border-white/30 bg-[#0A4A6B]/85 p-3.5">
                 <p className="text-xs font-bold text-white">
@@ -763,14 +1649,14 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => onRespondSocialTag(true)}
-                    className="min-h-[38px] cursor-pointer rounded-lg bg-white px-3 text-xs font-bold text-[#0C587C] active:scale-[0.97]"
+                    className="min-h-[38px] cursor-pointer rounded-lg bg-white px-3 text-xs font-bold text-[#0C587C]"
                   >
                     Apply tag
                   </button>
                   <button
                     type="button"
                     onClick={() => onRespondSocialTag(false)}
-                    className="min-h-[38px] cursor-pointer rounded-lg border border-white/30 px-3 text-xs font-medium text-white active:scale-[0.97]"
+                    className="min-h-[38px] cursor-pointer rounded-lg border border-white/30 px-3 text-xs font-medium text-white"
                   >
                     Prefer not to say
                   </button>
@@ -787,7 +1673,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                     type="button"
                     disabled={isAgentBusy || isRecording}
                     onClick={() => onSendUserTurn(reply, 'typed')}
-                    className="min-h-[38px] cursor-pointer rounded-lg border border-white/35 bg-white/15 px-3 py-1.5 text-xs font-semibold text-white transition-all hover:bg-white/25 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="min-h-[36px] cursor-pointer rounded-lg border border-white/35 bg-white/15 px-3 py-1.5 text-xs font-semibold text-white transition-all hover:bg-white/25 disabled:opacity-50"
                   >
                     {reply}
                   </button>
@@ -796,410 +1682,272 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
             )}
           </div>
 
-          {/* Voice Record Toggle & Always-Available Text Input (only in Talk with AJ mode) */}
-          {state.mode === 'talk' ? (
-            <div className="space-y-2.5 border-t border-white/15 pt-3">
-              {isRecording && (
-                <div className="space-y-1.5 rounded-xl border border-white/25 bg-black/20 p-3">
-                  <div className="flex items-center justify-between text-xs text-white">
-                    <span className="font-semibold">Listening to your microphone...</span>
-                    <span className="font-mono tabular-nums">{formatDuration(recordSeconds)}</span>
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-white/15">
-                    <div
-                      className="h-full rounded-full bg-[#63F2EB] transition-all duration-75"
-                      style={{ width: `${Math.max(8, micLevel)}%` }}
-                    />
-                  </div>
-                  {liveTranscript && (
-                    <p className="text-xs italic text-white/90">“{liveTranscript}”</p>
-                  )}
+          {/* Primary Voice / Type Instead / Edit Manually Controls + Persistent Privacy Notice */}
+          <div className="space-y-2.5 border-t border-white/15 pt-3">
+            {isRecording && (
+              <div className="space-y-1.5 rounded-xl border border-white/25 bg-black/20 p-3">
+                <div className="flex items-center justify-between text-xs text-white">
+                  <span className="font-semibold">Listening to your microphone...</span>
+                  <span className="font-mono tabular-nums">{formatDuration(recordSeconds)}</span>
                 </div>
-              )}
-
-              {micNote && (
-                <div className="rounded-lg border border-white/20 bg-black/20 px-3 py-2 text-xs text-white/95">
-                  {micNote}
+                <div className="h-2 w-full overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className="h-full rounded-full bg-[#63F2EB] transition-all duration-75"
+                    style={{ width: `${Math.max(8, micLevel)}%` }}
+                  />
                 </div>
-              )}
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleToggleRecord}
-                  disabled={isAgentBusy}
-                  aria-pressed={isRecording}
-                  className={`flex min-h-[48px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold shadow-sm transition-all select-none active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 ${
-                    isRecording
-                      ? 'bg-white text-[#0C587C] ring-4 ring-cyan-200/60'
-                      : 'bg-[#36A8B8] text-white border border-white/25 hover:bg-[#41B7C7]'
-                  }`}
-                >
-                  {isAgentBusy ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>{busyStageLabel || 'Processing...'}</span>
-                    </>
-                  ) : isRecording ? (
-                    <>
-                      <Square className="h-4 w-4 fill-rose-600 text-rose-600" />
-                      <span>Stop recording & send</span>
-                    </>
-                  ) : (
-                    <>
-                      <Mic className="h-4 w-4" />
-                      <span>{isSpeaking ? 'Tap to interrupt & record' : 'Tap to record'}</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={onRecordAsrFailure}
-                  disabled={isAgentBusy}
-                  className="min-h-[48px] cursor-pointer rounded-xl border border-white/20 bg-white/10 px-3 text-[11px] font-medium text-white/85 hover:bg-white/20 active:scale-95 disabled:opacity-50"
-                  title="Simulate recognition issue to verify per-field manual fallback"
-                >
-                  <MicOff className="mx-auto h-4 w-4" />
-                </button>
+                {liveTranscript && (
+                  <p className="text-xs italic text-white/90">“{liveTranscript}”</p>
+                )}
               </div>
+            )}
 
-              <form onSubmit={handleSendText} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={textInput}
-                  onChange={(e) => setTextInput(e.target.value)}
-                  disabled={isAgentBusy || isRecording}
-                  placeholder={copy.typePlaceholder}
-                  className="min-h-[44px] flex-1 rounded-xl border border-white/25 bg-white/95 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-white disabled:opacity-70"
-                />
-                <button
-                  type="submit"
-                  disabled={!textInput.trim() || isAgentBusy || isRecording}
-                  className="flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-xl bg-white text-[#0C587C] transition-all hover:bg-slate-100 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
-                  aria-label="Send message to AJ"
-                >
-                  <Send className="h-4 w-4" />
-                </button>
-              </form>
-            </div>
-          ) : (
-            <div className="border-t border-white/15 pt-3">
+            {micNote && (
+              <div className="rounded-lg border border-white/20 bg-black/20 px-3 py-2 text-xs text-white/95">
+                {micNote}
+              </div>
+            )}
+
+            {state.mode === 'talk' ? (
+              state.inputPanelMode === 'voice' ? (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleMicPress}
+                      disabled={isAgentBusy}
+                      aria-pressed={isRecording}
+                      className={`flex min-h-[48px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold shadow-sm transition-all select-none active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 ${
+                        isRecording
+                          ? 'bg-white text-[#0C587C] ring-4 ring-cyan-200/60'
+                          : 'border border-white/25 bg-[#36A8B8] text-white hover:bg-[#41B7C7]'
+                      }`}
+                    >
+                      {isAgentBusy ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>{busyStageLabel || 'Processing...'}</span>
+                        </>
+                      ) : isRecording ? (
+                        <>
+                          <Square className="h-4 w-4 fill-rose-600 text-rose-600" />
+                          <span>Stop recording & send</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="h-4 w-4" />
+                          <span>{isSpeaking ? 'Tap to interrupt & speak' : 'Tap to speak'}</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onChangeInputPanelMode('type')}
+                      disabled={isAgentBusy || isRecording}
+                      className="flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/25 bg-white/15 px-3.5 text-xs font-semibold text-white hover:bg-white/25 disabled:opacity-50 whitespace-nowrap shrink-0"
+                    >
+                      <Keyboard className="h-4 w-4" />
+                      <span>Type instead</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={onRecordAsrFailure}
+                      disabled={isAgentBusy}
+                      className="min-h-[48px] cursor-pointer rounded-xl border border-white/20 bg-white/10 px-3 text-[11px] font-medium text-white/85 hover:bg-white/20 disabled:opacity-50"
+                      title="Simulate speech recognition issue"
+                    >
+                      <MicOff className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <form onSubmit={handleSendText} className="flex items-center gap-2">
+                    <input
+                      ref={typeInputRef}
+                      type="text"
+                      value={textInput}
+                      onChange={(e) => setTextInput(e.target.value)}
+                      disabled={isAgentBusy || isRecording}
+                      placeholder={copy.typePlaceholder}
+                      className="min-h-[44px] flex-1 rounded-xl border border-white/25 bg-white/95 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-white disabled:opacity-70"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!textInput.trim() || isAgentBusy || isRecording}
+                      className="flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-xl bg-white text-[#0C587C] transition-all hover:bg-slate-100 disabled:opacity-45"
+                      aria-label="Send message to AJ"
+                    >
+                      <Send className="h-4 w-4" />
+                    </button>
+                  </form>
+                  <div className="flex items-center justify-between text-xs">
+                    <button
+                      type="button"
+                      onClick={() => onChangeInputPanelMode('voice')}
+                      className="inline-flex cursor-pointer items-center gap-1 font-medium text-cyan-100 hover:text-white hover:underline"
+                    >
+                      <Mic className="h-3.5 w-3.5" />
+                      <span>Switch to voice</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChangeMode('fill_myself');
+                        if (mobilePreview || window.innerWidth < 1024) {
+                          setMobileCanvasOpen(true);
+                        }
+                      }}
+                      className="cursor-pointer font-medium text-white/80 underline-offset-2 hover:text-white hover:underline"
+                    >
+                      {copy.editManually}
+                    </button>
+                  </div>
+                </div>
+              )
+            ) : (
               <button
                 type="button"
                 onClick={() => onChangeMode('talk')}
-                className="flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/15 text-sm font-semibold text-white transition-all hover:bg-white/25 active:scale-[0.98]"
+                className="flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/15 text-sm font-semibold text-white transition-all hover:bg-white/25"
               >
                 <Mic className="h-4 w-4" />
                 <span>Switch back to Talk with AJ</span>
               </button>
-            </div>
-          )}
-        </section>
-
-        {/* CANVAS COLUMN */}
-        <section
-          className={`flex flex-col justify-between bg-[#F4F8FA] ${
-            mobilePreview ? '' : 'lg:col-span-7'
-          }`}
-        >
-          <div className="flex-1 space-y-5 p-4 sm:p-6 lg:p-8">
-            {/* Sync / Action Toast Feedback */}
-            {actionToast && (
-              <div
-                role="status"
-                className="flex items-center gap-2 rounded-xl border border-[#36A8B8]/40 bg-[#EFFAFD] px-4 py-2.5 text-xs font-semibold text-[#0C587C]"
-              >
-                <Check className="h-4 w-4 text-[#177F9B]" />
-                <span>{actionToast}</span>
-              </div>
             )}
 
-            {/* Journey & Tier Segmented Selector */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
-              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => onSwitchJourneyTier('profile', 1)}
-                  className={`min-h-[36px] cursor-pointer rounded-md px-3 text-xs font-semibold transition-all active:scale-[0.97] ${
-                    state.activeJourney === 'profile'
-                      ? 'bg-white text-[#0C587C] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  1. Profile {profileT1Ready ? '✓' : ''}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSwitchJourneyTier('janzz', 1)}
-                  className={`min-h-[36px] cursor-pointer rounded-md px-3 text-xs font-semibold transition-all active:scale-[0.97] ${
-                    state.activeJourney === 'janzz'
-                      ? 'bg-white text-[#0C587C] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  2. JANZZ #{activeJanzz.index} {janzzT1Ready ? '✓' : ''}
-                </button>
-              </div>
-
-              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-                {([1, 2, 3] as TierNumber[]).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => onSwitchJourneyTier(state.activeJourney, t)}
-                    className={`min-h-[36px] cursor-pointer rounded-md px-3 text-xs font-semibold transition-all active:scale-[0.97] ${
-                      state.activeTier === t
-                        ? 'bg-[#177F9B] text-white'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Tier {t}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Dynamic Tier Context Line */}
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span>Market: {MARKET_CONFIG[state.market].name}</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {state.market === 'CH' ? 'Oral language in Tier 1' : 'Oral language in Tier 2'}
-              </span>
-              {activeJanzz.firstJobMode && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-medium text-[#0C587C]">
-                    First-job mode active (Education in Tier 1)
-                  </span>
-                </>
-              )}
-              {activeJanzz.vehicleMode && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-medium text-[#0C587C]">
-                    Vehicle/machine field promoted to Tier 1
-                  </span>
-                </>
-              )}
-            </div>
-
-            {/* JANZZ #2 Reuse Question (FR-43) */}
-            {showReuseQuestion && (
-              <div className="rounded-2xl border border-[#177F9B]/35 bg-white p-5 shadow-xs">
-                <p className="text-xs font-semibold text-[#177F9B]">
-                  Fast start for JANZZ #{activeJanzz.index}
-                </p>
-                <h3 className="mt-1 font-display text-base font-bold text-slate-900">
-                  Reuse your work permit, oral languages, and education from JANZZ #1?
-                </h3>
-                <p className="mt-1 text-xs text-slate-600">
-                  So AJ only asks what’s different for this job search.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={onReuseFromFirstJanzz}
-                    className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#177F9B] px-4 text-xs font-semibold text-white hover:bg-[#116880] active:scale-[0.98]"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                    <span>Yes, reuse shared fields</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReuseBannerDismissed(true);
-                      onDismissReusePrompt();
-                    }}
-                    className="min-h-[40px] cursor-pointer rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 active:scale-[0.98]"
-                  >
-                    Ask fresh
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Decision Point 1 */}
-            {state.activeJourney === 'profile' &&
-              state.activeTier === 1 &&
-              profileT1Ready &&
-              state.profile.decisionPoint1 !== 'continue' && (
-                <DecisionPointCard
-                  title="Profile essentials are ready — add more detail, or continue to your JANZZ?"
-                  description="Your core Profile is saved. Tier 2 adds street/canton, nationality, education level, links, and a photo."
-                  effortText="~2 min for Tier 2"
-                  primaryLabel="Continue to your JANZZ"
-                  secondaryLabel="Add more detail (Tier 2)"
-                  onPrimary={() => onAnswerDp1('continue')}
-                  onSecondary={() => onAnswerDp1('detail')}
-                  onLater={() => onAnswerDp1('later')}
-                />
-              )}
-
-            {/* Decision Point 2 */}
-            {state.activeJourney === 'janzz' &&
-              state.activeTier === 1 &&
-              janzzT1Ready && (
-                <DecisionPointCard
-                  title="Core search is complete — add more detail, or see your job matches?"
-                  description="You have enough confirmed details for matching. Adding Tier 2 sharpens ranking with industries, specializations, and desired salary."
-                  effortText="~3 min for Tier 2"
-                  primaryLabel="See your job matches"
-                  secondaryLabel="Add more detail (Tier 2)"
-                  onPrimary={() => onAnswerDp2('matches')}
-                  onSecondary={() => onAnswerDp2('detail')}
-                  onLater={() => onAnswerDp2('later')}
-                />
-              )}
-
-            {/* Softer Extras Gate after Tier 2 */}
-            {state.activeTier === 2 &&
-              isTierComplete(state.activeJourney, 2, state, activeJanzz) && (
-                <DecisionPointCard
-                  title="Tier 2 details look great — want to explore optional Tier 3 extras?"
-                  description="Tier 3 covers achievements, earlier jobs, and optional personal items. Never required in your first session."
-                  effortText="Optional · ~2 min"
-                  primaryLabel={
-                    state.activeJourney === 'profile'
-                      ? 'Continue to JANZZ'
-                      : 'See your job matches'
-                  }
-                  secondaryLabel="Open Tier 3 extras"
-                  onPrimary={() =>
-                    state.activeJourney === 'profile'
-                      ? onAnswerDp1('continue')
-                      : onAnswerDp2('matches')
-                  }
-                  onSecondary={() => onAnswerExtrasGate('accepted')}
-                  onLater={() => onAnswerExtrasGate('later')}
-                />
-              )}
-
-            {/* Regular Field Cards */}
-            <div className="space-y-3.5">
-              {regularFields.map((reg) => (
-                <FieldCard
-                  key={reg.key}
-                  registry={reg}
-                  entry={fieldsStore[reg.key]}
-                  isListeningTarget={state.listeningTargetKey === reg.key}
-                  isJustUpdated={justUpdatedKeys.includes(reg.key)}
-                  residenceSuggestion={residenceVal}
-                  onFocusTarget={onFocusTarget}
-                  onConfirmDraft={onConfirmDraft}
-                  onQuickSaveTyped={onQuickSaveTyped}
-                  onParkField={onParkField}
-                  onOpenManualEdit={onOpenManualEdit}
-                  onRequestRemoveValue={onRequestRemoveValue}
-                  onAttachMockFile={onAttachMockFile}
-                  onChooseSensitivePreferNot={onChooseSensitivePreferNot}
-                />
-              ))}
-            </div>
-
-            {/* Dedicated Optional · Private Zone in Tier 3 */}
-            {privateFields.length > 0 && (
-              <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-100/80 p-5">
-                <div className="flex items-start gap-2.5">
-                  <Lock className="mt-0.5 h-4 w-4 text-slate-600" />
-                  <div>
-                    <h3 className="font-display text-sm font-bold text-slate-900">
-                      Optional · private
-                    </h3>
-                    <p className="mt-0.5 text-xs text-slate-600">
-                      AJ never asks these by voice. “Prefer not to say” is always an equal choice.
-                    </p>
-                  </div>
-                </div>
-                <div className="mt-4 space-y-3">
-                  {privateFields.map((reg) => (
-                    <FieldCard
-                      key={reg.key}
-                      registry={reg}
-                      entry={fieldsStore[reg.key]}
-                      isListeningTarget={false}
-                      isJustUpdated={justUpdatedKeys.includes(reg.key)}
-                      onFocusTarget={onFocusTarget}
-                      onConfirmDraft={onConfirmDraft}
-                      onQuickSaveTyped={onQuickSaveTyped}
-                      onParkField={onParkField}
-                      onOpenManualEdit={onOpenManualEdit}
-                      onRequestRemoveValue={onRequestRemoveValue}
-                      onAttachMockFile={onAttachMockFile}
-                      onChooseSensitivePreferNot={onChooseSensitivePreferNot}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Primary Canvas Continue Action */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-              <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
-                <Clock className="h-3.5 w-3.5" />
-                <span>Every confirmed field autosaves</span>
-              </span>
+            {/* Mobile / Mobile Preview Slide-up Structured Cards Trigger */}
+            <div className={mobilePreview ? 'block' : 'lg:hidden'}>
               <button
                 type="button"
-                onClick={() => {
-                  if (state.activeJourney === 'profile') {
-                    onAnswerDp1('continue');
-                  } else {
-                    onAnswerDp2('matches');
-                  }
-                }}
-                className="flex min-h-[46px] cursor-pointer items-center gap-2 rounded-lg bg-[#36A8B8] px-6 text-sm font-semibold text-white shadow-xs transition-all hover:bg-[#2B93A3] active:scale-[0.98]"
+                onClick={() => setMobileCanvasOpen(true)}
+                className="flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-xl border border-white/30 bg-white px-3.5 text-xs font-semibold text-[#0C587C] shadow-xs"
               >
                 <span>
+                  Review structured cards ·{' '}
                   {state.activeJourney === 'profile'
-                    ? 'Continue to JANZZ'
-                    : 'See job matches'}
+                    ? `Profile T${state.activeTier}`
+                    : `JANZZ T${state.activeTier}`}
+                  {reviewCounts.unconfirmedCount > 0
+                    ? ` (${reviewCounts.unconfirmedCount} to review)`
+                    : ''}
                 </span>
-                <ArrowRight className="h-4 w-4" />
+                <ChevronUp className="h-4 w-4" />
               </button>
+            </div>
+
+            {/* Persistent Privacy Notice + Subtle Edit Manually Link */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/80">
+              <span className="inline-flex items-center gap-1">
+                <Lock className="h-3 w-3 shrink-0" />
+                <span>{copy.privacyNotice}</span>
+              </span>
+              {state.mode === 'talk' && state.inputPanelMode === 'voice' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeMode('fill_myself');
+                    if (mobilePreview || window.innerWidth < 1024) {
+                      setMobileCanvasOpen(true);
+                    }
+                  }}
+                  className="cursor-pointer font-medium text-white/90 underline underline-offset-2 hover:text-white"
+                >
+                  {copy.editManually}
+                </button>
+              )}
             </div>
           </div>
-
-          {/* Figma-matched 3-button dark teal bottom dock */}
-          <footer className="janzz-dock-bg sticky bottom-0 z-20 border-t border-white/10 px-6 py-2.5">
-            <div className="mx-auto flex max-w-md items-center justify-around">
-              <button
-                type="button"
-                onClick={() => {
-                  if (state.activeTier > 1) {
-                    onSwitchJourneyTier(state.activeJourney, (state.activeTier - 1) as TierNumber);
-                  } else if (state.activeJourney === 'janzz') {
-                    onSwitchJourneyTier('profile', 1);
-                  } else {
-                    onOpenDashboard();
-                  }
-                }}
-                className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20 active:scale-95"
-                aria-label="Previous tier or journey"
-              >
-                <SkipBack className="h-4 w-4" />
-              </button>
-              <span className="h-6 w-px bg-white/25" aria-hidden="true" />
-              <button
-                type="button"
-                onClick={() => setShowOverviewDrawer(true)}
-                className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20 active:scale-95"
-                aria-label="Open tier & field overview"
-              >
-                <List className="h-4 w-4" />
-              </button>
-              <span className="h-6 w-px bg-white/25" aria-hidden="true" />
-              <button
-                type="button"
-                onClick={() => setShowHelpModal(true)}
-                className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20 active:scale-95"
-                aria-label="AJ guide and shortcuts"
-              >
-                <Smile className="h-5 w-5" />
-              </button>
-            </div>
-          </footer>
         </section>
+
+        {/* DESKTOP STRUCTURED FIELD CANVAS */}
+        {!mobilePreview && (
+          <section className="hidden lg:col-span-7 lg:flex lg:flex-col lg:justify-between bg-[#F4F8FA]">
+            {renderCanvasBody()}
+
+            {/* Bottom dock */}
+            <footer className="janzz-dock-bg sticky bottom-0 z-20 border-t border-white/10 px-6 py-2.5">
+              <div className="mx-auto flex max-w-md items-center justify-around">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (state.activeTier > 1) {
+                      onSwitchJourneyTier(state.activeJourney, (state.activeTier - 1) as TierNumber);
+                    } else if (state.activeJourney === 'janzz') {
+                      onSwitchJourneyTier('profile', 1);
+                    } else {
+                      onOpenDashboard();
+                    }
+                  }}
+                  className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20"
+                  aria-label="Previous tier or journey"
+                >
+                  <SkipBack className="h-4 w-4" />
+                </button>
+                <span className="h-6 w-px bg-white/25" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() => setShowOverviewDrawer(true)}
+                  className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20"
+                  aria-label="Open tier & field overview"
+                >
+                  <List className="h-4 w-4" />
+                </button>
+                <span className="h-6 w-px bg-white/25" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() => setShowHelpModal(true)}
+                  className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20"
+                  aria-label="AJ guide and shortcuts"
+                >
+                  <Smile className="h-5 w-5" />
+                </button>
+              </div>
+            </footer>
+          </section>
+        )}
+
+        {/* MOBILE / MOBILE PREVIEW SLIDE-UP BOTTOM-SHEET FIELD CANVAS */}
+        {mobileCanvasOpen && (
+          <div
+            className="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/55 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setMobileCanvasOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`flex max-h-[88vh] w-full flex-col overflow-hidden rounded-t-3xl bg-[#F4F8FA] shadow-2xl ${
+                mobilePreview ? 'max-w-[420px]' : 'max-w-2xl'
+              }`}
+            >
+              <div className="flex flex-col items-center border-b border-slate-200 bg-white px-5 pb-3 pt-2.5">
+                <div className="mb-2 h-1.5 w-12 rounded-full bg-slate-300" aria-hidden="true" />
+                <div className="flex w-full items-center justify-between">
+                  <div>
+                    <p className="font-display text-sm font-bold text-[#0C587C]">
+                      Structured Cards
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Profile & JANZZ tiers stay synced with AJ
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMobileCanvasOpen(false)}
+                    className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"
+                    aria-label="Close structured cards sheet"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 overflow-y-auto janzz-scroll">{renderCanvasBody()}</div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Tier Overview Drawer */}
@@ -1214,7 +1962,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
               Journey & Tier Progress
             </h2>
             <p className="mt-1 text-xs text-slate-500">
-              Progress is tracked by tier checkmarks per journey. Jump anywhere without losing data.
+              Progress uses tier checkmarks per journey. Jump anywhere without losing confirmed items.
             </p>
             <div className="mt-4 space-y-4">
               <div className="rounded-xl border border-slate-200 p-4">
@@ -1290,10 +2038,10 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
               <h2 className="font-display text-lg font-bold">How AJ Onboarding Works</h2>
             </div>
             <ul className="mt-4 space-y-2.5 text-sm text-slate-600">
-              <li>• Tap <strong>Tap to record</strong> to speak, then tap again to stop and send to AJ.</li>
-              <li>• Tap AJ anytime while speaking to interrupt immediately.</li>
-              <li>• Click any field card (especially names, contacts, or links) to open the <strong>Bottom Sheet</strong> and fill manually.</li>
-              <li>• Everything spoken, tapped, or filled manually stays synced in real time.</li>
+              <li>• Tap <strong>Tap to speak</strong> to talk, then tap again to stop and send to AJ.</li>
+              <li>• Switch between voice and <strong>Type instead</strong> anytime, or upload/paste your CV.</li>
+              <li>• Imported CV cards are marked <strong>From CV</strong> and <strong>Check this</strong> until you confirm them.</li>
+              <li>• Click any field card to open the <strong>Bottom Sheet</strong> and edit manually.</li>
             </ul>
             <div className="mt-6 flex justify-end">
               <button
