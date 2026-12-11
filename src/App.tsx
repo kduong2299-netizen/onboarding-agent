@@ -40,7 +40,6 @@ import {
   generateJanzzTitle,
   getActiveJanzz,
   getConfirmedAboutMeSources,
-  getImportedReviewCounts,
   getNextUnfilledFields,
   isTierComplete,
   loadSavedSession,
@@ -52,6 +51,8 @@ import { DashboardView, MatchesView } from './components/MatchesAndDashboard';
 import { OnboardingWorkspace } from './components/OnboardingWorkspace';
 import { JanzzFinishView } from './components/JanzzFinishView';
 import { JanzzReviewView } from './components/JanzzReviewView';
+import { AddJanzzReuseView } from './components/AddJanzzReuseView';
+import { CvImportView } from './components/CvImportView';
 import { AjMascot } from './components/AjMascot';
 import { MobileFieldSheet } from './components/MobileFieldSheet';
 import { NavigationDrawer } from './components/NavigationDrawer';
@@ -217,8 +218,11 @@ export default function App() {
   const [apiError, setApiError] = useState<string | null>(null);
   const [actionToast, setActionToast] = useState<string | null>(null);
   const [justUpdatedKeys, setJustUpdatedKeys] = useState<FieldKey[]>([]);
-  const [cvLoading, setCvLoading] = useState(false);
-  const [cvError, setCvError] = useState<string | null>(null);
+  const [cvToolLoading, setCvToolLoading] = useState(false);
+  const [cvToolError, setCvToolError] = useState<string | null>(null);
+  const [cvToolResult, setCvToolResult] = useState<CvExtractionResponse | null>(null);
+  const [cvToolFileName, setCvToolFileName] = useState<string | null>(null);
+  const [pendingAddJanzzOccupation, setPendingAddJanzzOccupation] = useState<string | undefined>(undefined);
   const [aboutMeGenerating, setAboutMeGenerating] = useState(false);
   const [aboutMeError, setAboutMeError] = useState<string | null>(null);
   const [focusedFieldKey, setFocusedFieldKey] = useState<FieldKey | null>(null);
@@ -243,6 +247,11 @@ export default function App() {
 
   const toastTimerRef = useRef<number | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsObjectUrlRef = useRef<string | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const ttsRequestSeqRef = useRef(0);
+  const audioUnlockedRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -277,6 +286,15 @@ export default function App() {
     return () => {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+      if (ttsAbortRef.current) ttsAbortRef.current.abort();
+      if (ttsAudioRef.current) {
+        ttsAudioRef.current.pause();
+        ttsAudioRef.current.removeAttribute('src');
+      }
+      if (ttsObjectUrlRef.current) URL.revokeObjectURL(ttsObjectUrlRef.current);
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
     };
   }, []);
 
@@ -292,7 +310,57 @@ export default function App() {
     }
   }, [state]);
 
+  const getOrCreateAudioElement = useCallback(() => {
+    if (!ttsAudioRef.current && typeof Audio !== 'undefined') {
+      ttsAudioRef.current = new Audio();
+    }
+    return ttsAudioRef.current;
+  }, []);
+
+  const unlockSpeechAudio = useCallback(() => {
+    if (audioUnlockedRef.current || typeof Audio === 'undefined') return;
+    const audio = getOrCreateAudioElement();
+    if (!audio) return;
+    try {
+      audio.src =
+        'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+      audio.muted = true;
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            audio.pause();
+            audio.muted = false;
+            audioUnlockedRef.current = true;
+          })
+          .catch(() => {
+            audio.muted = false;
+          });
+      }
+    } catch {
+      audio.muted = false;
+    }
+  }, [getOrCreateAudioElement]);
+
   const stopSpeech = useCallback(() => {
+    ttsRequestSeqRef.current += 1;
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
+    if (ttsAudioRef.current) {
+      const audio = ttsAudioRef.current;
+      audio.onplay = null;
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
+    if (ttsObjectUrlRef.current) {
+      URL.revokeObjectURL(ttsObjectUrlRef.current);
+      ttsObjectUrlRef.current = null;
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -300,41 +368,128 @@ export default function App() {
     setAjMood((prev) => (prev === 'speaking' ? 'idle' : prev));
   }, []);
 
+  const speakWithBrowserFallback = useCallback((text: string, lang: AppLanguage, seq: number) => {
+    if (seq !== ttsRequestSeqRef.current) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setIsSpeaking(false);
+      setAjMood('idle');
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      const langMap: Record<AppLanguage, string> = {
+        en: 'en-US',
+        id: 'id-ID',
+        vi: 'vi-VN',
+        de: 'de-CH',
+        fr: 'fr-CH',
+        it: 'it-CH',
+      };
+      utter.lang = langMap[lang] || 'en-US';
+      utter.rate = 1.04;
+      utter.onstart = () => {
+        if (seq !== ttsRequestSeqRef.current) return;
+        setIsSpeaking(true);
+        setAjMood('speaking');
+      };
+      utter.onend = () => {
+        if (seq !== ttsRequestSeqRef.current) return;
+        setIsSpeaking(false);
+        setAjMood('idle');
+      };
+      utter.onerror = () => {
+        if (seq !== ttsRequestSeqRef.current) return;
+        setIsSpeaking(false);
+        setAjMood('idle');
+      };
+      window.speechSynthesis.speak(utter);
+    } catch {
+      setIsSpeaking(false);
+      setAjMood('idle');
+    }
+  }, []);
+
   const speakText = useCallback(
-    (text: string, lang: AppLanguage) => {
-      if (!ttsEnabled || stateRef.current.mode !== 'talk') return;
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    async (text: string, lang: AppLanguage) => {
+      if (!ttsEnabled || stateRef.current.mode !== 'talk' || !text.trim()) return;
+
+      stopSpeech();
+      const seq = ++ttsRequestSeqRef.current;
+      const controller = new AbortController();
+      ttsAbortRef.current = controller;
+
       try {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
-        const langMap: Record<AppLanguage, string> = {
-          en: 'en-US',
-          id: 'id-ID',
-          vi: 'vi-VN',
-          de: 'de-CH',
-          fr: 'fr-CH',
-          it: 'it-CH',
+        const resp = await fetch('/api/aj/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: text.trim(),
+            language: lang,
+          }),
+          signal: controller.signal,
+        });
+
+        if (controller.signal.aborted || seq !== ttsRequestSeqRef.current) return;
+
+        const contentType = resp.headers.get('content-type') || '';
+        if (!resp.ok || !contentType.includes('audio')) {
+          throw new Error(`TTS HTTP ${resp.status}`);
+        }
+
+        const audioBlob = await resp.blob();
+        if (controller.signal.aborted || seq !== ttsRequestSeqRef.current) return;
+
+        const audio = getOrCreateAudioElement();
+        if (!audio) {
+          speakWithBrowserFallback(text, lang, seq);
+          return;
+        }
+
+        if (ttsObjectUrlRef.current) {
+          URL.revokeObjectURL(ttsObjectUrlRef.current);
+        }
+        const blobUrl = URL.createObjectURL(audioBlob);
+        ttsObjectUrlRef.current = blobUrl;
+
+        const cleanupPlayback = () => {
+          if (ttsObjectUrlRef.current === blobUrl) {
+            URL.revokeObjectURL(blobUrl);
+            ttsObjectUrlRef.current = null;
+          }
         };
-        utter.lang = langMap[lang] || 'en-US';
-        utter.rate = 1.04;
-        utter.onstart = () => {
+
+        audio.muted = false;
+        audio.src = blobUrl;
+        audio.onplay = () => {
+          if (seq !== ttsRequestSeqRef.current) return;
           setIsSpeaking(true);
           setAjMood('speaking');
         };
-        utter.onend = () => {
+        audio.onended = () => {
+          cleanupPlayback();
+          if (seq !== ttsRequestSeqRef.current) return;
           setIsSpeaking(false);
           setAjMood('idle');
         };
-        utter.onerror = () => {
-          setIsSpeaking(false);
-          setAjMood('idle');
+        audio.onerror = () => {
+          cleanupPlayback();
+          if (seq !== ttsRequestSeqRef.current) return;
+          speakWithBrowserFallback(text, lang, seq);
         };
-        window.speechSynthesis.speak(utter);
-      } catch {
-        setIsSpeaking(false);
+
+        await audio.play();
+      } catch (err: unknown) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        if (controller.signal.aborted || seq !== ttsRequestSeqRef.current) {
+          return;
+        }
+        speakWithBrowserFallback(text, lang, seq);
       }
     },
-    [ttsEnabled]
+    [getOrCreateAudioElement, speakWithBrowserFallback, stopSpeech, ttsEnabled]
   );
 
   const pushAjMessage = useCallback(
@@ -368,7 +523,10 @@ export default function App() {
     setSavedSession(null);
     setHasSavedResume(false);
     setApiError(null);
-    setCvError(null);
+    setCvToolError(null);
+    setCvToolResult(null);
+    setCvToolFileName(null);
+    setPendingAddJanzzOccupation(undefined);
     setAboutMeError(null);
     setMobileSheetTarget(null);
     setFocusedFieldKey(null);
@@ -435,9 +593,9 @@ export default function App() {
         nextFields.profileName = {
           key: 'profileName',
           value: proposeProfileName(entry.value, activeJ.fields.occupation?.value),
-          status: entry.confirmed ? 'confirmed' : 'draft',
+          status: 'confirmed',
           source: 'inferred',
-          confirmed: entry.confirmed,
+          confirmed: true,
         };
       }
       const nextState = recomputeTierStatuses({
@@ -470,16 +628,16 @@ export default function App() {
       if (
         (key === 'educationQualification' || key === 'educationDetails') &&
         entry.value.trim() &&
-        !prev.profile.fields.highestEducation?.confirmed
+        !prev.profile.fields.highestEducation?.value
       ) {
         nextProfileFields = {
           ...prev.profile.fields,
           highestEducation: {
             key: 'highestEducation',
             value: deriveHighestEducation(entry.value),
-            status: 'draft',
+            status: 'confirmed',
             source: 'inferred',
-            confirmed: false,
+            confirmed: true,
           },
         };
       }
@@ -503,11 +661,11 @@ export default function App() {
     }
   };
 
-  // Prototype Scenario Switcher (all 14 PRD v4 interactive states)
+  // Prototype Scenario Switcher
   const handleSelectScenario = (scenarioId: PrototypeScenarioId) => {
     stopSpeech();
     setApiError(null);
-    setCvError(null);
+    setCvToolError(null);
     setAboutMeError(null);
     setHasSavedResume(false);
     setMobileSheetTarget(null);
@@ -518,32 +676,17 @@ export default function App() {
     showToast(`Loaded state: ${scenarioId.replace(/_/g, ' ')}`);
   };
 
-  // Inline CV upload or pasted text parsing directly inside conversation stage
-  const processCvPayload = async (payload: {
+  // Standalone CV Import Tool parsing (/api/aj/parse-cv) — decoupled from main voice onboarding
+  const handleParseCvForTool = async (payload: {
     fileName: string;
     mimeType: string;
     base64Data?: string;
     textContent?: string;
   }) => {
     stopSpeech();
-    setCvLoading(true);
-    setCvError(null);
-    setApiError(null);
-
-    setState((prev) => ({
-      ...prev,
-      cvStatus: 'parsing',
-      cvUploadedName: payload.fileName,
-      transcript: [
-        ...prev.transcript,
-        {
-          id: `usr-cv-${Date.now()}`,
-          speaker: 'user',
-          text: `Shared CV: ${payload.fileName}`,
-          timestamp: Date.now(),
-        },
-      ],
-    }));
+    setCvToolLoading(true);
+    setCvToolError(null);
+    setCvToolFileName(payload.fileName);
 
     try {
       const parsed = await safeFetchJson<CvExtractionResponse>('/api/aj/parse-cv', {
@@ -555,118 +698,62 @@ export default function App() {
           language: stateRef.current.language,
         }),
       });
-
-      const current = stateRef.current;
-      let next = createInitialSession(current.market);
-      next.language = current.language;
-      next.mode = current.mode;
-      next.inputPanelMode = current.inputPanelMode;
-      next.micPermission = current.micPermission;
-      next.cvUploadedName = payload.fileName;
-      next.cvStatus = 'imported';
-      next.cvSummary =
-        parsed.summary ||
-        "Here's what I found: I drafted your Profile essentials and job search cards for review.";
-      next.activeScreen = 'workspace';
-      next.activeJourney = 'profile';
-      next.activeTier = 1;
-      next.transcript = [...current.transcript];
-
-      const syncedKeys: FieldKey[] = [];
-      for (const item of parsed.extracted || []) {
-        const resolvedKey = normalizeFieldKey(String(item.key), 'janzz');
-        const reg = resolvedKey ? FIELD_REGISTRY.find((r) => r.key === resolvedKey) : null;
-        if (!reg) continue;
-        // NEVER auto-confirm imported CV or sensitive fields
-        if (reg.sensitivePrivate) continue;
-
-        const isUncertain = Boolean(item.needsCheck) || item.confidence < 0.75 || reg.typedOnly;
-        const entry: FieldEntry = {
-          key: reg.key,
-          value: item.value,
-          items: item.items && item.items.length > 0 ? item.items : undefined,
-          status: isUncertain ? 'needs_look' : 'draft',
-          source: 'cv',
-          confidence: item.confidence,
-          confirmed: false,
-          checkReason:
-            item.checkReason ||
-            (reg.typedOnly
-              ? 'Verify spelling before confirming'
-              : item.confidence < 0.75
-                ? 'Low confidence from CV — please check'
-                : undefined),
-        };
-        next = applyFieldUpdate(next, reg.journey, reg.key, entry);
-        syncedKeys.push(reg.key);
-      }
-
-      if (parsed.firstJobInferred) {
-        next.janzzs = next.janzzs.map((j) => ({ ...j, firstJobMode: true }));
-        next.socialTagProposal = {
-          tag: 'First job',
-          reason: 'Your CV shows you are seeking your first full-time role.',
-        };
-      }
-      if (parsed.vehicleInferred) {
-        next.janzzs = next.janzzs.map((j) => ({ ...j, vehicleMode: true }));
-      }
-      if (parsed.detectedDirections && parsed.detectedDirections.length >= 2) {
-        next.splitProposal = {
-          roleA: parsed.detectedDirections[0],
-          roleB: parsed.detectedDirections[1],
-        };
-      }
-
-      const counts = getImportedReviewCounts(next);
-      setState(next);
-      markFieldsSynced(syncedKeys);
-      setHasSavedResume(false);
-      showToast(`Imported ${counts.totalImported} CV details for review`);
-      pushAjMessage(
-        `Here's what I found in ${payload.fileName}: I drafted ${counts.totalImported} details marked From CV (${counts.checkThisCount} flagged Check this) in your form. Let's confirm your Profile essentials first before moving to JANZZ.`,
-        'Nothing imported from your CV is confirmed automatically.',
-        ['Confirm my Profile essentials', 'Jump to Check this items']
-      );
+      setCvToolResult(parsed);
+      showToast(`Parsed ${parsed.extracted?.length || 0} details from ${payload.fileName}`);
     } catch (err: unknown) {
-      setState((prev) => ({ ...prev, cvStatus: 'idle' }));
-      setCvError(err instanceof Error ? err.message : 'CV upload error');
+      setCvToolError(err instanceof Error ? err.message : 'CV parse error');
     } finally {
-      setCvLoading(false);
+      setCvToolLoading(false);
     }
   };
 
-  const handleUploadCvFile = (file: File) => {
-    const reader = new FileReader();
-    if (file.type === 'text/plain' || file.name.endsWith('.txt') || file.name.endsWith('.md')) {
-      reader.onload = () => {
-        processCvPayload({
-          fileName: file.name,
-          mimeType: 'text/plain',
-          textContent: String(reader.result || ''),
-        });
-      };
-      reader.readAsText(file);
-    } else {
-      reader.onload = () => {
-        const dataUrl = String(reader.result || '');
-        const base64Data = dataUrl.split(',')[1] || '';
-        processCvPayload({
-          fileName: file.name,
-          mimeType: file.type || 'application/pdf',
-          base64Data,
-        });
-      };
-      reader.readAsDataURL(file);
-    }
-  };
+  const handleApplyCvResultToWorkspace = (parsed: CvExtractionResponse, fileName: string) => {
+    const current = stateRef.current;
+    let next: OnboardingSessionState = {
+      ...current,
+      cvUploadedName: fileName,
+      cvStatus: 'imported',
+      cvSummary: parsed.summary || 'Applied details from standalone CV Import tool.',
+      activeScreen: 'workspace',
+      activeJourney: 'profile',
+      activeTier: 1,
+    };
 
-  const handlePasteCvText = (text: string) => {
-    processCvPayload({
-      fileName: 'Pasted_CV.txt',
-      mimeType: 'text/plain',
-      textContent: text,
-    });
+    const syncedKeys: FieldKey[] = [];
+    for (const item of parsed.extracted || []) {
+      const resolvedKey = normalizeFieldKey(String(item.key), 'janzz');
+      const reg = resolvedKey ? FIELD_REGISTRY.find((r) => r.key === resolvedKey) : null;
+      if (!reg || reg.sensitivePrivate) continue;
+
+      const entry: FieldEntry = {
+        key: reg.key,
+        value: item.value,
+        items: item.items && item.items.length > 0 ? item.items : undefined,
+        status: 'confirmed',
+        source: 'cv',
+        confidence: item.confidence,
+        confirmed: true,
+      };
+      next = applyFieldUpdate(next, reg.journey, reg.key, entry);
+      syncedKeys.push(reg.key);
+    }
+
+    if (parsed.firstJobInferred) {
+      next.janzzs = next.janzzs.map((j) =>
+        j.id === next.activeJanzzId ? { ...j, firstJobMode: true } : j
+      );
+    }
+    if (parsed.vehicleInferred) {
+      next.janzzs = next.janzzs.map((j) =>
+        j.id === next.activeJanzzId ? { ...j, vehicleMode: true } : j
+      );
+    }
+
+    next = recomputeTierStatuses(next);
+    setState(next);
+    markFieldsSynced(syncedKeys);
+    setMobileTab('form');
+    showToast(`Applied ${syncedKeys.length} extracted details to Profile & JANZZ`);
   };
 
   const enterWorkspace = (journey: JourneyType, tier: TierNumber, customMode?: InteractionMode) => {
@@ -674,42 +761,27 @@ export default function App() {
     const activeJanzz = getActiveJanzz(current);
     const nextKeys = getNextUnfilledFields(journey, tier, current, activeJanzz) as FieldKey[];
     const firstTarget = nextKeys[0] || null;
-    const targetName = current.profile.fields.fullName?.value?.split(' ')[0];
 
     let openingText = '';
     let helperText = '';
     let replies: string[] = [];
 
     if (journey === 'profile' && tier === 1) {
-      const drafts = Object.values(current.profile.fields).filter((f) => f && f.value && !f.confirmed);
-      if (drafts.length > 0) {
-        openingText = `Thanks${targetName ? `, ${targetName}` : ''}! I drafted ${drafts.length} profile details from your CV — confirm or edit them directly in your Profile form.`;
-        helperText = 'Tap Confirm or edit any input directly in the form.';
-        replies = ['Let me review them'];
-      } else {
-        openingText =
-          "Let's set up your Profile essentials. Where are you based right now? You can tell me by voice or fill in the Profile form anytime.";
-        helperText = 'Your Profile stays reusable across every JANZZ job search.';
-        replies = [`I'm based in ${MARKET_CONFIG[current.market].defaultCity}`];
-      }
+      openingText =
+        "Let's set up your Profile essentials. Where are you based right now? You can tell me by voice or fill in the Profile form anytime.";
+      helperText = 'You confirm the full Profile once before starting your JANZZ search.';
+      replies = [`I'm based in ${MARKET_CONFIG[current.market].defaultCity}`];
     } else if (journey === 'janzz' && tier === 1) {
-      const drafts = Object.values(activeJanzz.fields).filter((f) => f && f.value && !f.confirmed);
-      if (drafts.length > 0) {
-        openingText = `${targetName ? `${targetName}, ` : ''}I drafted your ${activeJanzz.fields.occupation?.value || 'role'} details from your CV. Review the fields marked From CV or Check this in the form to confirm them.`;
-        helperText = 'Only confirmed fields count toward matching and About me.';
-        replies = ['Available as soon as possible'];
-      } else {
-        openingText =
-          'What kind of work are you looking for, where would you like to work, and what contract type fits you best?';
-        helperText = 'Speak naturally or fill in the JANZZ form directly — both stay in sync.';
-        replies = [
-          current.market === 'CH'
-            ? 'Forklift driver in Zurich, permanent full-time'
-            : current.market === 'ID'
-              ? 'Registered Nurse, permanent, willing to relocate to Switzerland'
-              : 'Junior Software Developer in Ho Chi Minh City, first job',
-        ];
-      }
+      openingText =
+        'What kind of work are you looking for, where would you like to work, and what contract type fits you best?';
+      helperText = 'Speak naturally or fill in the JANZZ form directly — both stay in sync.';
+      replies = [
+        current.market === 'CH'
+          ? 'Forklift driver in Zurich, permanent full-time'
+          : current.market === 'ID'
+            ? 'Registered Nurse, permanent, willing to relocate to Switzerland'
+            : 'Junior Software Developer in Ho Chi Minh City, first job',
+      ];
     } else {
       openingText = `Let's refine your ${journey === 'profile' ? 'Profile' : 'JANZZ'} details. Tell me anything you'd like to add, or edit directly in the form.`;
       replies = ['Skip optional items for now'];
@@ -729,22 +801,15 @@ export default function App() {
 
   const buildAgentContextPayload = (currentState: OnboardingSessionState) => {
     const activeJanzz = getActiveJanzz(currentState);
-    const activeFieldsMap =
-      currentState.activeJourney === 'profile' ? currentState.profile.fields : activeJanzz.fields;
 
     const knownSummary = [
       ...Object.values(currentState.profile.fields)
-        .filter((f) => f?.confirmed)
+        .filter((f) => Boolean(f?.value?.trim()))
         .map((f) => `profile.${f!.key}=${f!.value}`),
       ...Object.values(activeJanzz.fields)
-        .filter((f) => f?.confirmed)
+        .filter((f) => Boolean(f?.value?.trim()))
         .map((f) => `janzz.${f!.key}=${f!.value}`),
     ].join('; ');
-
-    const draftSummary = Object.values(activeFieldsMap)
-      .filter((f) => f && f.value && !f.confirmed)
-      .map((f) => `${f!.key}="${f!.value}" (source:${f!.source})`)
-      .join('; ');
 
     const missingKeys = getNextUnfilledFields(
       currentState.activeJourney,
@@ -768,7 +833,7 @@ export default function App() {
         : missingKeys.slice(0, 2),
       knownFieldsSummary: knownSummary,
       missingFieldsSummary: missingKeys.join(', '),
-      draftFieldsToVerify: draftSummary,
+      draftFieldsToVerify: '',
       isSecondJanzz: activeJanzz.index >= 2,
       recentHistory,
     };
@@ -827,26 +892,24 @@ export default function App() {
         next = applyFieldUpdate(next, reg.journey, reg.key, {
           key: reg.key,
           value: ext.value,
-          status: 'needs_look',
+          status: 'confirmed',
           source: 'voice',
           confidence: ext.confidence,
-          confirmed: false,
-          forceTypingReason: 'Review and edit this spelling directly in the form.',
+          confirmed: true,
+          forceTypingReason: 'Spoken by voice — double-check spelling in the form before confirming Profile.',
         });
         syncedKeys.push(reg.key);
         continue;
       }
 
-      const isConfirmed =
-        !ext.needsConfirmation && ext.confidence >= 0.72 && !ext.needsOntologyDisambiguation;
       const entry: FieldEntry = {
         key: reg.key,
         value: ext.value,
         items: ext.items && ext.items.length > 0 ? ext.items : undefined,
-        status: isConfirmed ? 'confirmed' : 'draft',
+        status: 'confirmed',
         source: source === 'voice' ? 'voice' : 'typed',
         confidence: ext.confidence,
-        confirmed: isConfirmed,
+        confirmed: true,
       };
 
       next = applyFieldUpdate(next, reg.journey, reg.key, entry);
@@ -1050,14 +1113,14 @@ export default function App() {
     }
   };
 
-  // Generate / Refine About me strictly from confirmed fields (/api/aj/about-me)
+  // Generate / Refine About me from saved Profile & JANZZ details (/api/aj/about-me)
   const handleGenerateAboutMe = async (instruction?: string) => {
     const current = stateRef.current;
     const activeJ = getActiveJanzz(current);
     const { confirmedFields } = getConfirmedAboutMeSources(current, activeJ);
 
     if (confirmedFields.length === 0) {
-      setAboutMeError('Confirm at least your occupation, skills, or availability first.');
+      setAboutMeError('Fill in at least your occupation, skills, or availability first.');
       return;
     }
 
@@ -1070,10 +1133,10 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           confirmedFields,
-          currentAboutMe: activeJ.aboutMe?.text,
+          existingAboutMe: activeJ.aboutMe?.text,
           instruction,
           language: current.language,
-          occupation: activeJ.fields.occupation?.value,
+          market: current.market,
         }),
       });
 
@@ -1093,7 +1156,7 @@ export default function App() {
             : j
         ),
       }));
-      showToast(instruction ? 'Updated About me per your instruction' : 'Generated About me from confirmed fields');
+      showToast(instruction ? 'Updated About me per your instruction' : 'Generated About me from your details');
     } catch (err: unknown) {
       setAboutMeError(err instanceof Error ? err.message : 'Unable to generate About me right now.');
     } finally {
@@ -1256,24 +1319,59 @@ export default function App() {
     setPendingRemoval(null);
   };
 
-  const handleCreateNewJanzz = (preseedOccupation?: string) => {
+  const openAddJanzzFlow = (preseedOccupation?: string) => {
+    stopSpeech();
+    setPendingAddJanzzOccupation(preseedOccupation);
+    setState((prev) => ({
+      ...prev,
+      activeScreen: 'add_janzz',
+      splitProposal: null,
+    }));
+  };
+
+  const handleExecuteCreateJanzz = (opts: {
+    targetOccupation?: string;
+    sourceJanzzId?: string;
+    reusedKeys: FieldKey[];
+  }) => {
     stopSpeech();
     const newIndex = state.janzzs.length + 1;
     const newJanzz = createEmptyJanzz(
       newIndex,
       state.profile.fields.profileName?.value || ''
     );
-    if (preseedOccupation) {
+
+    if (opts.targetOccupation) {
       newJanzz.fields.occupation = {
         key: 'occupation',
-        value: preseedOccupation,
+        value: opts.targetOccupation,
         status: 'confirmed',
-        source: 'voice',
+        source: 'typed',
         confirmed: true,
       };
-      newJanzz.vehicleMode = detectVehicleOccupation(preseedOccupation);
+      newJanzz.vehicleMode = detectVehicleOccupation(opts.targetOccupation);
     }
 
+    const copiedKeys: FieldKey[] = [];
+    if (opts.sourceJanzzId && opts.reusedKeys.length > 0) {
+      const sourceJ = state.janzzs.find((j) => j.id === opts.sourceJanzzId) || state.janzzs[0];
+      if (sourceJ) {
+        newJanzz.reusedFromJanzzId = sourceJ.id;
+        for (const k of opts.reusedKeys) {
+          if (sourceJ.fields[k]?.value) {
+            newJanzz.fields[k] = {
+              ...sourceJ.fields[k]!,
+              source: 'reused',
+              status: 'confirmed',
+              confirmed: true,
+            };
+            copiedKeys.push(k);
+          }
+        }
+      }
+    }
+
+    setPendingAddJanzzOccupation(undefined);
     setState((prev) =>
       recomputeTierStatuses({
         ...prev,
@@ -1282,57 +1380,22 @@ export default function App() {
         activeJourney: 'janzz',
         activeTier: 1,
         activeScreen: 'workspace',
-        listeningTargetKey: preseedOccupation ? 'desiredWorkPlace' : 'occupation',
+        listeningTargetKey: opts.targetOccupation ? 'desiredWorkPlace' : 'occupation',
         splitProposal: null,
       })
     );
 
-    pushAjMessage(
-      preseedOccupation
-        ? `Opened JANZZ #${newIndex} for ${preseedOccupation}. Want to reuse your work permit, languages, and education from JANZZ #1?`
-        : `Ready for JANZZ #${newIndex}! Should I reuse your work permit, oral languages, and education from JANZZ #1 so we only cover what's new?`,
-      'Reusing shared fields cuts questions by more than half.',
-      ['Reuse shared fields', 'Ask fresh for this role']
-    );
-  };
+    if (copiedKeys.length > 0) {
+      markFieldsSynced(copiedKeys);
+      showToast(`Created JANZZ #${newIndex} (${copiedKeys.length} reused fields)`);
+    } else {
+      showToast(`Created JANZZ #${newIndex}`);
+    }
 
-  const handleReuseFromFirstJanzz = () => {
-    const first = state.janzzs[0];
-    if (!first) return;
-    const sharedKeys: FieldKey[] = [
-      'workPermit',
-      'oralLanguage',
-      'writtenLanguage',
-      'educationQualification',
-      'educationDetails',
-    ];
-    const copiedKeys: FieldKey[] = [];
-    setState((prev) => {
-      const nextJanzzs = prev.janzzs.map((j) => {
-        if (j.id !== prev.activeJanzzId) return j;
-        const copied = { ...j.fields };
-        for (const k of sharedKeys) {
-          if (first.fields[k]?.value) {
-            copied[k] = {
-              ...first.fields[k]!,
-              source: 'reused',
-              status: 'confirmed',
-              confirmed: true,
-            };
-            copiedKeys.push(k);
-          }
-        }
-        return { ...j, reusedFromJanzzId: first.id, fields: copied };
-      });
-      return recomputeTierStatuses({ ...prev, janzzs: nextJanzzs });
-    });
-
-    markFieldsSynced(copiedKeys);
-    showToast('Reused shared fields from JANZZ #1');
     pushAjMessage(
-      'Done — I carried over your work permit, languages, and education. What role and contract type are you targeting for this JANZZ?',
-      undefined,
-      ['Part-time role', 'Different city']
+      opts.targetOccupation
+        ? `Ready with JANZZ #${newIndex} for ${opts.targetOccupation}${copiedKeys.length > 0 ? ` and ${copiedKeys.length} reused details` : ''}. Where would you like to work and what contract fits best?`
+        : `Ready for JANZZ #${newIndex}${copiedKeys.length > 0 ? ` — carried over ${copiedKeys.length} shared details` : ''}! What role and contract type are you targeting?`
     );
   };
 
@@ -1445,8 +1508,6 @@ export default function App() {
           busyStageLabel={busyStageLabel}
           ttsEnabled={ttsEnabled}
           apiError={apiError}
-          cvLoading={cvLoading}
-          cvError={cvError}
           actionToast={actionToast}
           justUpdatedKeys={justUpdatedKeys}
           focusedFieldKey={focusedFieldKey}
@@ -1461,7 +1522,6 @@ export default function App() {
           onResetToNew={handleResetToNew}
           onOpenMobileSheet={(journey, key) => setMobileSheetTarget({ journey, key })}
           onClearFocusedField={() => setFocusedFieldKey(null)}
-          onFocusFormField={(journey, key) => openFieldInForm(journey, key)}
           onSelectScenario={handleSelectScenario}
           onResumeSavedSession={(simulate8h) => {
             if (!savedSession) return;
@@ -1526,12 +1586,12 @@ export default function App() {
           onMicPermissionChange={(micPermission) =>
             setState((prev) => ({ ...prev, micPermission }))
           }
-          onUploadCvFile={handleUploadCvFile}
-          onPasteCvText={handlePasteCvText}
           onToggleTts={() => {
+            unlockSpeechAudio();
             if (ttsEnabled) stopSpeech();
             setTtsEnabled((v) => !v);
           }}
+          onUnlockAudio={unlockSpeechAudio}
           onBargeIn={stopSpeech}
           onSendUserTurn={handleSendUserTurn}
           onSendVoiceAudio={handleSendVoiceAudio}
@@ -1557,25 +1617,6 @@ export default function App() {
             });
           }}
           onSaveField={handleSaveField}
-          onConfirmDraft={(journey, key) => {
-            const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
-            const cur =
-              journey === 'profile'
-                ? state.profile.fields[key]
-                : getActiveJanzz(state).fields[key];
-            if (!cur) return;
-            setState((prev) =>
-              applyFieldUpdate(prev, journey, key, {
-                ...cur,
-                status: 'confirmed',
-                confirmed: true,
-                checkReason: undefined,
-                forceTypingReason: undefined,
-              })
-            );
-            markFieldsSynced([key]);
-            showToast(`Confirmed ${reg.label}`);
-          }}
           onRequestRemoveValue={(journey, key, itemText) => {
             const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
             setPendingRemoval({
@@ -1587,7 +1628,6 @@ export default function App() {
             });
           }}
           onAttachMockFile={(journey, key, label) => {
-            const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
             const cur =
               journey === 'profile'
                 ? state.profile.fields[key]
@@ -1658,31 +1698,33 @@ export default function App() {
                 'Great — I expanded Additional Profile details in your form so you can add your nationality, education level, or links.'
               );
             } else if (choice === 'continue') {
-              // Enforce Profile essentials verification before proceeding to JANZZ
-              const unconfirmedEssential = (
+              const missingEssential = (
                 ['profileName', 'fullName', 'residence', 'contact'] as FieldKey[]
-              ).find(
-                (k) => !state.profile.fields[k]?.confirmed || !state.profile.fields[k]?.value?.trim()
-              );
-              if (unconfirmedEssential) {
+              ).find((k) => !state.profile.fields[k]?.value?.trim());
+              if (missingEssential) {
                 const label =
-                  FIELD_REGISTRY.find((r) => r.key === unconfirmedEssential)?.label ||
+                  FIELD_REGISTRY.find((r) => r.key === missingEssential)?.label ||
                   'Profile essential';
-                openFieldInForm('profile', unconfirmedEssential);
-                showToast(`Please confirm ${label} before continuing to JANZZ`);
+                openFieldInForm('profile', missingEssential);
+                showToast(`Please complete ${label} before confirming Profile`);
                 pushAjMessage(
-                  `Let's finish confirming your Profile essentials first — check and confirm ${label} in your form.`,
-                  'Imported CV values stay unconfirmed until you verify them.'
+                  `Let's finish filling in your Profile essentials first — complete ${label} in your form before confirming Profile.`
                 );
                 return;
               }
               setState((prev) => ({
                 ...prev,
-                profile: { ...prev.profile, decisionPoint1: 'continue' },
+                profile: {
+                  ...prev.profile,
+                  decisionPoint1: 'continue',
+                  journeyConfirmed: true,
+                  confirmedAt: Date.now(),
+                },
                 activeJourney: 'janzz',
                 activeTier: 1,
                 activeScreen: 'chapter_janzz_key',
               }));
+              showToast('Profile journey confirmed!');
             } else {
               setState((prev) => ({
                 ...prev,
@@ -1721,9 +1763,7 @@ export default function App() {
             }
           }}
           onOpenFinishStep={() => openFinishStepForJanzz()}
-          onReuseFromFirstJanzz={handleReuseFromFirstJanzz}
-          onDismissReusePrompt={() => {}}
-          onAddJanzz={() => handleCreateNewJanzz()}
+          onAddJanzz={() => openAddJanzzFlow()}
           onPauseAndSave={() => {
             stopSpeech();
             saveSession(state);
@@ -1838,12 +1878,14 @@ export default function App() {
                       ...j,
                       publishStatus: 'published',
                       publishedAt: Date.now(),
+                      journeyConfirmed: true,
+                      confirmedAt: Date.now(),
                       finishSkipped: false,
                     }
                   : j
               ),
             }));
-            showToast('JANZZ published & active for employer matching!');
+            showToast('JANZZ journey confirmed & published for employer matching!');
           }}
           onSaveAsDraft={() => {
             setState((prev) => ({
@@ -1883,7 +1925,7 @@ export default function App() {
               activeTier: 2,
             }))
           }
-          onCreateSecondJanzz={() => handleCreateNewJanzz()}
+          onCreateSecondJanzz={() => openAddJanzzFlow()}
           onOpenDashboard={() => setState((prev) => ({ ...prev, activeScreen: 'dashboard' }))}
           onOpenFinishStep={(janzzId) => openFinishStepForJanzz(janzzId)}
           onOpenReviewStep={(janzzId) =>
@@ -1941,7 +1983,7 @@ export default function App() {
               activeScreen: 'janzz_review',
             }))
           }
-          onAddJanzz={() => handleCreateNewJanzz()}
+          onAddJanzz={() => openAddJanzzFlow()}
           onRequestDeleteJanzz={(janzz) =>
             setPendingRemoval({
               type: 'janzz',
@@ -1960,6 +2002,47 @@ export default function App() {
               activeScreen: 'workspace',
             }))
           }
+        />
+      )}
+
+      {state.activeScreen === 'add_janzz' && (
+        <AddJanzzReuseView
+          state={state}
+          preseedOccupation={pendingAddJanzzOccupation}
+          onOpenNavMenu={() => setIsNavMenuOpen(true)}
+          onResetToNew={handleResetToNew}
+          onBack={() =>
+            setState((prev) => ({
+              ...prev,
+              activeScreen: 'workspace',
+            }))
+          }
+          onCreateJanzz={handleExecuteCreateJanzz}
+        />
+      )}
+
+      {state.activeScreen === 'cv_import' && (
+        <CvImportView
+          state={state}
+          loading={cvToolLoading}
+          error={cvToolError}
+          lastResult={cvToolResult}
+          lastFileName={cvToolFileName}
+          onOpenNavMenu={() => setIsNavMenuOpen(true)}
+          onResetToNew={handleResetToNew}
+          onBack={() =>
+            setState((prev) => ({
+              ...prev,
+              activeScreen: 'workspace',
+            }))
+          }
+          onParseCvPayload={handleParseCvForTool}
+          onApplyToWorkspace={handleApplyCvResultToWorkspace}
+          onClearResult={() => {
+            setCvToolResult(null);
+            setCvToolFileName(null);
+            setCvToolError(null);
+          }}
         />
       )}
 
@@ -2009,25 +2092,6 @@ export default function App() {
           market={state.market}
           residenceValue={state.profile.fields.residence?.value}
           onSave={handleSaveField}
-          onConfirmDraft={(journey, key) => {
-            const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
-            const cur =
-              journey === 'profile'
-                ? state.profile.fields[key]
-                : activeJanzz.fields[key];
-            if (!cur) return;
-            setState((prev) =>
-              applyFieldUpdate(prev, journey, key, {
-                ...cur,
-                status: 'confirmed',
-                confirmed: true,
-                checkReason: undefined,
-                forceTypingReason: undefined,
-              })
-            );
-            markFieldsSynced([key]);
-            showToast(`Confirmed ${reg.label}`);
-          }}
           onRequestRemove={(journey, key, itemText) => {
             const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
             setPendingRemoval({
@@ -2039,7 +2103,6 @@ export default function App() {
             });
           }}
           onAttachFile={(journey, key, label) => {
-            const reg = FIELD_REGISTRY.find((r) => r.key === key)!;
             const cur =
               journey === 'profile'
                 ? state.profile.fields[key]
@@ -2110,7 +2173,7 @@ export default function App() {
             activeJanzzId: janzzId || prev.activeJanzzId,
           }));
         }}
-        onAddJanzz={() => handleCreateNewJanzz()}
+        onAddJanzz={() => openAddJanzzFlow()}
         onResetToNew={handleResetToNew}
       />
 

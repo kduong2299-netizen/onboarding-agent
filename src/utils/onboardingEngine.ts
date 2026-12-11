@@ -25,6 +25,7 @@ export function createEmptyProfile(): ProfileState {
     tierStatus: { 1: 'active', 2: 'pending', 3: 'pending' },
     decisionPoint1: 'unreached',
     extrasGate: 'unreached',
+    journeyConfirmed: false,
   };
 }
 
@@ -42,13 +43,13 @@ export function createEmptyJanzz(index: number, assignedProfileName = ''): Janzz
     vehicleMode: false,
     aboutMe: null,
     coverPhoto: null,
+    journeyConfirmed: false,
     publishStatus: 'draft',
     createdAt: Date.now(),
   };
 }
 
 export function createInitialSession(market: MarketCode = 'ID'): OnboardingSessionState {
-  const defaultCity = MARKET_CONFIG[market].defaultCity;
   return {
     sessionId: `sess-${Date.now()}`,
     market,
@@ -71,7 +72,7 @@ export function createInitialSession(market: MarketCode = 'ID'): OnboardingSessi
       {
         id: 'aj-welcome-1',
         speaker: 'aj',
-        text: "Hi, I'm AJ! Tell me where you're based and what role you're looking for — or drop your CV below and we'll review everything together.",
+        text: "Hi, I'm AJ! Tell me where you're based and what role you're looking for — or switch to the form anytime.",
         helperText:
           'Speak naturally, switch to Type instead anytime, or open the form directly.',
         timestamp: Date.now(),
@@ -168,31 +169,25 @@ export function isTierComplete(
     const req: FieldKey[] = ['profileName', 'fullName', 'residence', 'contact'];
     return req.every((k) => {
       const f = fieldsMap[k];
-      return f && f.confirmed && f.value.trim().length > 0;
+      return Boolean(f && f.value.trim().length > 0 && !f.flaggedMinorReview);
     });
   }
   if (journey === 'janzz' && tier === 1) {
     const targetJanzz = janzz || getActiveJanzz(state);
-    const hasOccupation = Boolean(
-      fieldsMap.occupation?.confirmed && fieldsMap.occupation.value.trim()
-    );
-    const hasLocation = Boolean(
-      fieldsMap.desiredWorkPlace?.confirmed && fieldsMap.desiredWorkPlace.value.trim()
-    );
-    const hasContract = Boolean(
-      fieldsMap.contractType?.confirmed && fieldsMap.contractType.value.trim()
-    );
+    const hasOccupation = Boolean(fieldsMap.occupation?.value.trim());
+    const hasLocation = Boolean(fieldsMap.desiredWorkPlace?.value.trim());
+    const hasContract = Boolean(fieldsMap.contractType?.value.trim());
     const hasExpOrSkills = targetJanzz.firstJobMode
-      ? Boolean(fieldsMap.educationQualification?.confirmed || fieldsMap.mainSkills?.confirmed)
-      : Boolean(fieldsMap.paidExperience?.confirmed || fieldsMap.mainSkills?.confirmed);
+      ? Boolean(fieldsMap.educationQualification?.value.trim() || fieldsMap.mainSkills?.value.trim())
+      : Boolean(fieldsMap.paidExperience?.value.trim() || fieldsMap.mainSkills?.value.trim());
     return hasOccupation && hasLocation && hasContract && hasExpOrSkills;
   }
 
   const tierItems = getFieldsForJourneyTier(journey, tier, state.market, janzz).filter(
     (i) => !i.sensitivePrivate
   );
-  const confirmedCount = tierItems.filter((i) => fieldsMap[i.key]?.confirmed).length;
-  return confirmedCount >= Math.min(3, tierItems.length);
+  const filledCount = tierItems.filter((i) => Boolean(fieldsMap[i.key]?.value.trim())).length;
+  return filledCount >= Math.min(3, tierItems.length);
 }
 
 export function getImportedReviewCounts(
@@ -207,41 +202,19 @@ export function getImportedReviewCounts(
   tier1UnconfirmedCvCount: number;
 } {
   const targetJanzz = janzz || getActiveJanzz(state);
-  const profileEntries = Object.values(state.profile.fields).filter(
-    (f): f is FieldEntry => Boolean(f && f.value.trim())
-  );
-  const janzzEntries = Object.values(targetJanzz.fields).filter(
-    (f): f is FieldEntry => Boolean(f && f.value.trim())
-  );
-
-  const allEntries = [...profileEntries, ...janzzEntries];
-  const cvEntries = allEntries.filter((f) => f.source === 'cv');
-  const unconfirmedEntries = allEntries.filter((f) => !f.confirmed);
-  const checkThisEntries = allEntries.filter((f) => !f.confirmed && f.status === 'needs_look');
-
-  const profileUnconfirmedCount = profileEntries.filter((f) => !f.confirmed).length;
-  const janzzUnconfirmedCount = janzzEntries.filter((f) => !f.confirmed).length;
-
-  const activeTierItems = getFieldsForJourneyTier(
-    state.activeJourney,
-    1,
-    state.market,
-    targetJanzz
-  );
-  const activeMap =
-    state.activeJourney === 'profile' ? state.profile.fields : targetJanzz.fields;
-  const tier1UnconfirmedCvCount = activeTierItems.filter((item) => {
-    const entry = activeMap[item.key];
-    return entry && entry.value.trim() && !entry.confirmed;
-  }).length;
+  const allEntries = [
+    ...Object.values(state.profile.fields),
+    ...Object.values(targetJanzz.fields),
+  ].filter((f): f is FieldEntry => Boolean(f && f.value.trim()));
+  const cvCount = allEntries.filter((f) => f.source === 'cv').length;
 
   return {
-    totalImported: cvEntries.length,
-    unconfirmedCount: unconfirmedEntries.length,
-    checkThisCount: checkThisEntries.length,
-    profileUnconfirmedCount,
-    janzzUnconfirmedCount,
-    tier1UnconfirmedCvCount,
+    totalImported: cvCount,
+    unconfirmedCount: 0,
+    checkThisCount: 0,
+    profileUnconfirmedCount: 0,
+    janzzUnconfirmedCount: 0,
+    tier1UnconfirmedCvCount: 0,
   };
 }
 
@@ -258,7 +231,6 @@ export function getConfirmedAboutMeSources(
     value: string;
     journey: JourneyType;
   }> = [];
-  let excludedDraftCount = 0;
 
   const pushFromMap = (
     journey: JourneyType,
@@ -269,24 +241,20 @@ export function getConfirmedAboutMeSources(
         continue;
       }
       const entry = map[reg.key];
-      if (!entry || !entry.value.trim()) continue;
-      if (entry.confirmed) {
-        confirmedFields.push({
-          key: reg.key,
-          label: reg.label,
-          value: entry.value,
-          journey,
-        });
-      } else {
-        excludedDraftCount += 1;
-      }
+      if (!entry || !entry.value.trim() || entry.flaggedMinorReview) continue;
+      confirmedFields.push({
+        key: reg.key,
+        label: reg.label,
+        value: entry.value,
+        journey,
+      });
     }
   };
 
   pushFromMap('janzz', janzz.fields);
   pushFromMap('profile', state.profile.fields);
 
-  return { confirmedFields, excludedDraftCount };
+  return { confirmedFields, excludedDraftCount: 0 };
 }
 
 export function getFinishingTouchesStatus(janzz: JanzzRecord): {
@@ -403,21 +371,13 @@ export function buildResumeGreeting(state: OnboardingSessionState): {
 } {
   const name = state.profile.fields.fullName?.value?.split(' ')[0] || 'there';
   const janzz = getActiveJanzz(state);
-  const reviewCounts = getImportedReviewCounts(state, janzz);
 
-  if (reviewCounts.unconfirmedCount > 0 && state.cvStatus === 'imported') {
-    return {
-      headline: `Welcome back, ${name}`,
-      subline: `You have ${reviewCounts.unconfirmedCount} imported CV items waiting for review before matching.`,
-      ctaLabel: 'Review imported details',
-    };
-  }
-  if (state.profile.decisionPoint1 === 'pending') {
+  if (state.profile.decisionPoint1 === 'pending' || (isTierComplete('profile', 1, state) && !state.profile.journeyConfirmed)) {
     return {
       headline: `Welcome back, ${name}`,
       subline:
-        'Your Profile essentials are saved. Ready to add more profile detail or continue to your JANZZ?',
-      ctaLabel: 'Answer decision point',
+        'Your Profile essentials are ready to review and confirm before moving to your JANZZ.',
+      ctaLabel: 'Review & confirm Profile',
     };
   }
   if (janzz.decisionPoint2 === 'pending') {
@@ -457,25 +417,12 @@ export function computeDynamicMatches(
 ): { matches: JobMatchItem[]; unconfirmedCount: number; minimumViableMet: boolean } {
   const fields = janzz.fields;
 
-  // FR-50: Unconfirmed drafts are NEVER used for matching!
-  const unconfirmedCount = Object.values(fields).filter(
-    (f) => f && f.value.trim() && !f.confirmed
-  ).length;
-
-  const confirmedOccupation = fields.occupation?.confirmed
-    ? fields.occupation.value.toLowerCase()
-    : '';
-  const confirmedLocation = fields.desiredWorkPlace?.confirmed
-    ? fields.desiredWorkPlace.value.toLowerCase()
-    : '';
-  const confirmedContract = fields.contractType?.confirmed
-    ? fields.contractType.value.toLowerCase()
-    : '';
-  const confirmedSkills = fields.mainSkills?.confirmed ? fields.mainSkills.value.toLowerCase() : '';
-  const confirmedPermit = fields.workPermit?.confirmed ? fields.workPermit.value.toLowerCase() : '';
-  const confirmedExp = fields.paidExperience?.confirmed
-    ? fields.paidExperience.value.toLowerCase()
-    : '';
+  const confirmedOccupation = fields.occupation?.value.trim().toLowerCase() || '';
+  const confirmedLocation = fields.desiredWorkPlace?.value.trim().toLowerCase() || '';
+  const confirmedContract = fields.contractType?.value.trim().toLowerCase() || '';
+  const confirmedSkills = fields.mainSkills?.value.trim().toLowerCase() || '';
+  const confirmedPermit = fields.workPermit?.value.trim().toLowerCase() || '';
+  const confirmedExp = fields.paidExperience?.value.trim().toLowerCase() || '';
 
   const minimumViableMet =
     Boolean(confirmedOccupation) &&
@@ -484,8 +431,10 @@ export function computeDynamicMatches(
     (Boolean(confirmedExp) || Boolean(confirmedSkills) || janzz.firstJobMode);
 
   if (!minimumViableMet) {
-    return { matches: [], unconfirmedCount, minimumViableMet: false };
+    return { matches: [], unconfirmedCount: 0, minimumViableMet: false };
   }
+
+  const unconfirmedCount = 0;
 
   const scored = JOB_MATCH_CATALOG.map((job) => {
     let score = 62;
@@ -588,7 +537,7 @@ export function getNextUnfilledFields(
       if (existing.status === 'parked') {
         return state.simulatedHoursElapsed >= 8 && (existing.deferredCount ?? 0) < 1;
       }
-      return !existing.confirmed;
+      return false;
     })
     .map((i) => i.key) as string[];
 }
@@ -598,20 +547,19 @@ export const PROTOTYPE_SCENARIOS: Array<{
   label: string;
   group: string;
 }> = [
-  { id: 'fresh_entry', label: '1. Conversation-first entry', group: 'Entry & CV' },
-  { id: 'cv_parsing', label: '2. CV parsing in progress', group: 'Entry & CV' },
-  { id: 'cv_imported', label: '3. CV successfully imported', group: 'Entry & CV' },
-  { id: 'imported_review', label: '4. Imported awaiting review', group: 'Entry & CV' },
-  { id: 'mic_explainer', label: '5. Mic permission explainer', group: 'Voice' },
-  { id: 'mic_denied', label: '6. Mic denied / text fallback', group: 'Voice' },
-  { id: 'mid_conversation', label: '7. Mid-conversation', group: 'Journeys' },
-  { id: 'pending_dp', label: '8. Pending decision point', group: 'Journeys' },
-  { id: 'tier_complete', label: '9. Essentials complete', group: 'Journeys' },
-  { id: 'about_me_edit', label: '10. About me Finish step', group: 'Finish & Publish' },
-  { id: 'pending_finishing', label: '11. Pending finishing touches', group: 'Finish & Publish' },
-  { id: 'draft_janzz', label: '12. Draft JANZZ review', group: 'Finish & Publish' },
-  { id: 'published_janzz', label: '13. Published JANZZ', group: 'Finish & Publish' },
-  { id: 'simulate_8h_return', label: '14. Simulate +8h return', group: 'Journeys' },
+  { id: 'fresh_entry', label: '1. Conversation-first entry', group: 'Entry & Voice' },
+  { id: 'mic_explainer', label: '2. Mic permission explainer', group: 'Entry & Voice' },
+  { id: 'mic_denied', label: '3. Mic denied / text fallback', group: 'Entry & Voice' },
+  { id: 'mid_conversation', label: '4. Mid-conversation', group: 'Journeys' },
+  { id: 'pending_dp', label: '5. Profile end confirmation & DP1', group: 'Journeys' },
+  { id: 'tier_complete', label: '6. JANZZ essentials complete', group: 'Journeys' },
+  { id: 'add_janzz_reuse', label: '7. Multi-JANZZ Reuse (#2+)', group: 'Journeys' },
+  { id: 'simulate_8h_return', label: '8. Simulate +8h return', group: 'Journeys' },
+  { id: 'about_me_edit', label: '9. About me Finish step', group: 'Finish & Publish' },
+  { id: 'pending_finishing', label: '10. Pending finishing touches', group: 'Finish & Publish' },
+  { id: 'draft_janzz', label: '11. Draft JANZZ review', group: 'Finish & Publish' },
+  { id: 'published_janzz', label: '12. Published JANZZ', group: 'Finish & Publish' },
+  { id: 'cv_import_tool', label: '13. Standalone CV Import tool', group: 'Standalone Tools' },
 ];
 
 export function createScenarioSession(scenarioId: PrototypeScenarioId): OnboardingSessionState {
@@ -772,39 +720,20 @@ export function createScenarioSession(scenarioId: PrototypeScenarioId): Onboardi
     };
   };
 
-  if (scenarioId === 'cv_parsing') {
+  if (scenarioId === 'cv_import_tool') {
     return {
       ...base,
-      cvStatus: 'parsing',
-      cvUploadedName: 'Budi_Santoso_Nurse_CV.pdf',
-      transcript: [
-        ...base.transcript,
-        {
-          id: 'usr-cv-1',
-          speaker: 'user',
-          text: 'Uploaded CV: Budi_Santoso_Nurse_CV.pdf',
-          timestamp: Date.now() - 2000,
-        },
-      ],
+      activeScreen: 'cv_import',
     };
   }
 
-  if (scenarioId === 'cv_imported' || scenarioId === 'imported_review') {
+  if (scenarioId === 'add_janzz_reuse') {
     const s = { ...base };
-    applyNurseSample(s, false, false);
-    s.activeJourney = scenarioId === 'imported_review' ? 'janzz' : 'profile';
-    s.activeTier = 1;
-    s.listeningTargetKey = scenarioId === 'imported_review' ? 'desiredWorkPlace' : 'fullName';
-    s.transcript = [
-      ...base.transcript,
-      {
-        id: 'aj-cv-found',
-        speaker: 'aj',
-        text: "Here's what I found in Budi_Santoso_Nurse_CV.pdf — I pulled your Profile essentials and Registered Nurse details into your form marked From CV. Nothing is confirmed yet; let's review the items flagged Check this first.",
-        helperText: 'Imported values never count toward matching until you confirm them.',
-        timestamp: Date.now(),
-      },
-    ];
+    applyNurseSample(s, true, true);
+    s.profile.journeyConfirmed = true;
+    s.profile.confirmedAt = Date.now() - 60000;
+    s.profile.decisionPoint1 = 'continue';
+    s.activeScreen = 'add_janzz';
     return s;
   }
 

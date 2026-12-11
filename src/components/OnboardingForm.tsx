@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowRight,
   Check,
   CheckCircle2,
@@ -31,7 +30,6 @@ import {
   generateJanzzTitle,
   getActiveJanzz,
   getFieldsForJourneyTier,
-  getImportedReviewCounts,
   isTierComplete,
 } from '../utils/onboardingEngine';
 import { DecisionPointCard } from './MatchesAndDashboard';
@@ -52,15 +50,12 @@ interface OnboardingFormProps {
     items?: string[],
     meta?: FieldEntry['meta']
   ) => void;
-  onConfirmDraft: (journey: JourneyType, key: FieldKey) => void;
   onRequestRemoveValue: (journey: JourneyType, key: FieldKey, itemText?: string) => void;
   onAttachMockFile: (journey: JourneyType, key: FieldKey, label: string) => void;
   onChooseSensitivePreferNot: (journey: JourneyType, key: FieldKey) => void;
   onAnswerDp1: (choice: 'detail' | 'continue' | 'later') => void;
   onAnswerDp2: (choice: 'detail' | 'matches' | 'later') => void;
   onOpenFinishStep: () => void;
-  onReuseFromFirstJanzz: () => void;
-  onDismissReusePrompt: () => void;
 }
 
 const SENSITIVE_CHOICES: Record<string, string[]> = {
@@ -87,7 +82,6 @@ interface FormFieldRowProps {
   isMobileSheetMode?: boolean;
   onOpenMobileSheet?: () => void;
   onSave: (value: string, items?: string[], meta?: FieldEntry['meta']) => void;
-  onConfirmDraft: () => void;
   onRequestRemove: (itemText?: string) => void;
   onAttachFile: (label: string) => void;
   onChoosePreferNot: () => void;
@@ -103,7 +97,6 @@ const FormFieldRow: React.FC<FormFieldRowProps> = ({
   isMobileSheetMode,
   onOpenMobileSheet,
   onSave,
-  onConfirmDraft,
   onRequestRemove,
   onAttachFile,
   onChoosePreferNot,
@@ -133,8 +126,7 @@ const FormFieldRow: React.FC<FormFieldRowProps> = ({
   }, [isFocusedTarget]);
 
   const hasValue = Boolean(entry?.value?.trim()) || Boolean(entry?.items && entry.items.length > 0);
-  const isUnconfirmedDraft = hasValue && !entry?.confirmed;
-  const isCheckThis = entry?.status === 'needs_look' && !entry?.confirmed;
+  const needsAdvisoryCheck = Boolean(entry?.flaggedMinorReview || entry?.forceTypingReason);
 
   const isMultiChip = MULTI_CHIP_KEYS.has(registry.key);
   const isWorkPermit = registry.key === 'workPermit';
@@ -182,7 +174,7 @@ const FormFieldRow: React.FC<FormFieldRowProps> = ({
         className={`py-3.5 first:pt-1 last:pb-1 transition-colors ${
           isFocusedTarget
             ? 'rounded-xl bg-[#EFFAFD] px-3 ring-2 ring-[#36A8B8]'
-            : isCheckThis
+            : needsAdvisoryCheck
               ? 'rounded-xl bg-amber-50/50 px-3'
               : ''
         }`}
@@ -202,26 +194,14 @@ const FormFieldRow: React.FC<FormFieldRowProps> = ({
                   </span>
                 )}
               </span>
-              {entry?.confirmed ? (
+              {hasValue && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  <span>Confirmed</span>
+                  <span>Saved</span>
                 </span>
-              ) : isCheckThis ? (
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800">
-                  <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-                  <span>Check this</span>
-                </span>
-              ) : hasValue ? (
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#177F9B]">
-                  <FileText className="h-3.5 w-3.5" />
-                  <span>Draft</span>
-                </span>
-              ) : null}
-              {entry?.source === 'cv' && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0C587C]">
-                  · From CV
-                </span>
+              )}
+              {isHighlighted && (
+                <span className="text-[11px] font-semibold text-[#177F9B]">· Synced</span>
               )}
             </div>
             <p className={`mt-1 truncate text-sm ${hasValue ? 'font-medium text-slate-800' : 'text-slate-400'}`}>
@@ -229,26 +209,14 @@ const FormFieldRow: React.FC<FormFieldRowProps> = ({
             </p>
           </button>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {isUnconfirmedDraft && (
-              <button
-                type="button"
-                onClick={onConfirmDraft}
-                className="flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg bg-[#177F9B] px-2.5 text-xs font-semibold text-white"
-              >
-                <Check className="h-3.5 w-3.5" />
-                <span>Confirm</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onOpenMobileSheet}
-              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-              aria-label={`Edit ${registry.label}`}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onOpenMobileSheet}
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+            aria-label={`Edit ${registry.label}`}
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
         </div>
       </div>
     );
@@ -262,7 +230,7 @@ const FormFieldRow: React.FC<FormFieldRowProps> = ({
           ? 'rounded-xl bg-[#EFFAFD] px-3 ring-2 ring-[#36A8B8]'
           : isHighlighted
             ? 'rounded-xl bg-[#EFFAFD]/70 px-3'
-            : isCheckThis
+            : needsAdvisoryCheck
               ? 'rounded-xl bg-amber-50/50 px-3'
               : ''
       }`}
@@ -282,32 +250,19 @@ const FormFieldRow: React.FC<FormFieldRowProps> = ({
             )}
           </label>
 
-          {/* Status & Source Metadata (Icon + text, no pills) */}
+          {/* Clean Source / Sync Metadata */}
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            {entry?.confirmed ? (
+            {hasValue && (
               <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Confirmed</span>
+                <span>Saved</span>
               </span>
-            ) : isCheckThis ? (
-              <span className="inline-flex items-center gap-1 font-semibold text-amber-800">
-                <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-                <span>Check this</span>
-              </span>
-            ) : hasValue ? (
-              <span className="inline-flex items-center gap-1 font-medium text-[#177F9B]">
-                <FileText className="h-3.5 w-3.5" />
-                <span>Draft</span>
-              </span>
-            ) : null}
+            )}
 
-            {entry?.source === 'cv' && (
+            {entry?.source === 'reused' && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1 font-medium text-[#0C587C]">
-                  <FileText className="h-3 w-3" />
-                  <span>From CV</span>
-                </span>
+                <span className="font-medium text-[#0C587C]">Reused</span>
               </>
             )}
 
@@ -320,25 +275,8 @@ const FormFieldRow: React.FC<FormFieldRowProps> = ({
           </div>
         </div>
 
-        {/* Confirm or Clear actions */}
+        {/* Clear action */}
         <div className="flex items-center gap-2 shrink-0">
-          {isUnconfirmedDraft && (
-            <button
-              type="button"
-              onClick={() => {
-                const trimmed = draftText.trim();
-                if (!isMultiChip && !isWorkPermit && !isContract && !isAvailability && trimmed && trimmed !== (entry?.value || '').trim()) {
-                  onSave(trimmed, undefined, entry?.meta);
-                } else {
-                  onConfirmDraft();
-                }
-              }}
-              className="flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg bg-[#177F9B] px-3 text-xs font-semibold text-white hover:bg-[#116880]"
-            >
-              <Check className="h-3.5 w-3.5" />
-              <span>Confirm</span>
-            </button>
-          )}
           {hasValue && (
             <button
               type="button"
@@ -688,22 +626,17 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
   onOpenMobileSheet,
   onSwitchJourney,
   onSaveField,
-  onConfirmDraft,
   onRequestRemoveValue,
   onAttachMockFile,
   onChooseSensitivePreferNot,
   onAnswerDp1,
   onAnswerDp2,
   onOpenFinishStep,
-  onReuseFromFirstJanzz,
-  onDismissReusePrompt,
 }) => {
   const activeJanzz = getActiveJanzz(state);
-  const reviewCounts = getImportedReviewCounts(state, activeJanzz);
 
   const [moreExpanded, setMoreExpanded] = useState(state.activeTier >= 2);
   const [backgroundExpanded, setBackgroundExpanded] = useState(state.activeTier === 3);
-  const [reuseBannerDismissed, setReuseBannerDismissed] = useState(false);
 
   const essentialFields = getFieldsForJourneyTier(
     state.activeJourney,
@@ -757,12 +690,6 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
   const janzzEssentialsReady = isTierComplete('janzz', 1, state, activeJanzz);
   const moreDetailsReady = isTierComplete(state.activeJourney, 2, state, activeJanzz);
 
-  const showReuseQuestion =
-    state.activeJourney === 'janzz' &&
-    activeJanzz.index >= 2 &&
-    !activeJanzz.reusedFromJanzzId &&
-    !reuseBannerDismissed;
-
   const residenceVal = state.profile.fields.residence?.value;
 
   const renderFieldList = (items: FieldRegistryItem[]) => (
@@ -783,7 +710,6 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
           onSave={(val, list, meta) =>
             onSaveField(state.activeJourney, reg.key, val, list, meta)
           }
-          onConfirmDraft={() => onConfirmDraft(state.activeJourney, reg.key)}
           onRequestRemove={(itemText) =>
             onRequestRemoveValue(state.activeJourney, reg.key, itemText)
           }
@@ -810,24 +736,6 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
         </div>
       )}
 
-      {/* Unconfirmed CV Review Notice */}
-      {reviewCounts.unconfirmedCount > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-            <div>
-              <p className="font-semibold">
-                {reviewCounts.unconfirmedCount} imported item(s) awaiting confirmation
-                {reviewCounts.checkThisCount > 0 ? ` (${reviewCounts.checkThisCount} marked Check this)` : ''}
-              </p>
-              <p className="mt-0.5 text-amber-900/90">
-                Edit any field directly below or click Confirm to include it in your Profile and matches.
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Journey Switcher ONLY (Profile vs JANZZ — zero Tier 1/2/3 tabs) */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
         <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
@@ -840,7 +748,7 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            1. Profile Form {profileEssentialsReady ? '✓' : ''}
+            1. Profile Form {state.profile.journeyConfirmed ? '✓' : ''}
           </button>
           <button
             type="button"
@@ -851,51 +759,18 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            2. JANZZ #{activeJanzz.index} Form {janzzEssentialsReady ? '✓' : ''}
+            2. JANZZ #{activeJanzz.index} Form {activeJanzz.journeyConfirmed ? '✓' : ''}
           </button>
         </div>
 
         <span className="text-xs text-slate-500">
           {state.activeJourney === 'profile'
-            ? 'Reusable across all your JANZZs'
+            ? state.profile.journeyConfirmed
+              ? 'Profile confirmed'
+              : 'Confirm Profile at the end of this step'
             : generateJanzzTitle(activeJanzz)}
         </span>
       </div>
-
-      {/* JANZZ #2 Reuse Question */}
-      {showReuseQuestion && (
-        <div className="rounded-2xl border border-[#177F9B]/35 bg-white p-5">
-          <p className="text-xs font-semibold text-[#177F9B]">
-            Fast start for JANZZ #{activeJanzz.index}
-          </p>
-          <h3 className="mt-1 font-display text-base font-bold text-slate-900">
-            Reuse your work permit, oral languages, and education from JANZZ #1?
-          </h3>
-          <p className="mt-1 text-xs text-slate-600">
-            So AJ only asks what’s different for this job search.
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={onReuseFromFirstJanzz}
-              className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#177F9B] px-4 text-xs font-semibold text-white hover:bg-[#116880]"
-            >
-              <Check className="h-3.5 w-3.5" />
-              <span>Yes, reuse shared fields</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setReuseBannerDismissed(true);
-                onDismissReusePrompt();
-              }}
-              className="min-h-[40px] cursor-pointer rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Ask fresh
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* CORE ESSENTIALS FORM SECTION */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
@@ -930,15 +805,15 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
         {renderFieldList(essentialFields)}
       </section>
 
-      {/* Decision Point 1 */}
+      {/* Decision Point 1: Profile Journey-End Confirmation */}
       {state.activeJourney === 'profile' &&
         profileEssentialsReady &&
         state.profile.decisionPoint1 !== 'continue' && (
           <DecisionPointCard
-            title="Profile essentials are ready — add more detail, or continue to your JANZZ?"
-            description="Your core Profile is saved. You can add optional Profile details below or move straight to your JANZZ job search."
+            title="Profile ready — confirm your Profile & continue to JANZZ?"
+            description="Review your Profile details above, then confirm the full Profile journey to start your JANZZ job search or expand optional Profile details."
             effortText="~2 min optional"
-            primaryLabel="Continue to your JANZZ"
+            primaryLabel="Confirm Profile & continue to JANZZ"
             secondaryLabel="Add more Profile details"
             onPrimary={() => onAnswerDp1('continue')}
             onSecondary={() => {
@@ -1079,7 +954,7 @@ export const OnboardingForm: React.FC<OnboardingFormProps> = ({
           >
             <span>
               {state.activeJourney === 'profile'
-                ? 'Continue to JANZZ'
+                ? 'Confirm Profile & continue to JANZZ'
                 : 'Continue to Finish & About me'}
             </span>
             <ArrowRight className="h-4 w-4" />

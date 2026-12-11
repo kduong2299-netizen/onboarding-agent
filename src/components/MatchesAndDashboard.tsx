@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  AlertTriangle,
   ArrowRight,
   Briefcase,
   CheckCircle2,
@@ -25,7 +24,6 @@ import {
   generateJanzzTitle,
   getActiveJanzz,
   getFinishingTouchesStatus,
-  getImportedReviewCounts,
 } from '../utils/onboardingEngine';
 import { AjMascot } from './AjMascot';
 
@@ -206,7 +204,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
   onAnswerDp3Later,
 }) => {
   const janzz = getActiveJanzz(state);
-  const { matches, unconfirmedCount, minimumViableMet } = computeDynamicMatches(state, janzz);
+  const { matches, minimumViableMet } = computeDynamicMatches(state, janzz);
 
   return (
     <div className="min-h-screen bg-[#F4F8FA]">
@@ -290,24 +288,6 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
           onOpenReview={onOpenReviewStep}
         />
 
-        {unconfirmedCount > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-              <span>
-                {unconfirmedCount} draft / Check this field(s) excluded from matching until verified.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onBackToJanzz}
-              className="cursor-pointer text-xs font-semibold underline"
-            >
-              Review drafts
-            </button>
-          </div>
-        )}
-
         {!minimumViableMet ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
             <p className="text-base font-semibold text-slate-900">
@@ -318,7 +298,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
               onClick={onBackToJanzz}
               className="mt-4 min-h-[44px] cursor-pointer rounded-lg bg-[#177F9B] px-5 text-sm font-semibold text-white"
             >
-              Complete & confirm essentials
+              Complete essentials
             </button>
           </div>
         ) : (
@@ -416,7 +396,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onReturnToConversation,
 }) => {
   const activeJanzz = getActiveJanzz(state);
-  const reviewCounts = getImportedReviewCounts(state, activeJanzz);
 
   return (
     <div className="min-h-screen bg-[#F4F8FA]">
@@ -470,26 +449,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           onOpenReview={onOpenReviewStep}
         />
 
-        {/* Imported review count notice */}
-        {reviewCounts.unconfirmedCount > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-            <div className="flex items-center gap-2">
-              <FileText className="h-4 w-4 shrink-0 text-amber-700" />
-              <span>
-                {reviewCounts.unconfirmedCount} imported / unconfirmed detail(s) waiting for review
-                {reviewCounts.checkThisCount > 0 ? ` (${reviewCounts.checkThisCount} marked Check this)` : ''}.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onReturnToConversation}
-              className="cursor-pointer font-semibold underline"
-            >
-              Review with AJ
-            </button>
-          </div>
-        )}
-
         {/* Single Profile Card */}
         <section className="rounded-2xl border border-slate-200 bg-white p-6">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -498,9 +457,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <User className="h-5 w-5" />
               </div>
               <div>
-                <h1 className="font-display text-lg font-bold text-slate-900">
-                  {state.profile.fields.fullName?.value || 'Your Candidate Profile'}
-                </h1>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="font-display text-lg font-bold text-slate-900">
+                    {state.profile.fields.fullName?.value || 'Your Candidate Profile'}
+                  </h1>
+                  {state.profile.journeyConfirmed && (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Confirmed
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-slate-500">
                   {state.profile.fields.profileName?.value || 'Handle pending'} ·{' '}
                   {state.profile.fields.residence?.value || 'Location pending'}

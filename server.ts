@@ -8,10 +8,12 @@ import {
   handleGenerateAboutMe,
   handleHealth,
   handleParseCv,
+  handleTextToSpeech,
   handleVoiceTurn,
   type AboutMeBody,
   type ConverseBody,
   type ParseCvBody,
+  type TtsBody,
   type VoiceTurnBody,
 } from './api/_lib/ajService.ts';
 
@@ -47,6 +49,18 @@ app.post('/api/aj/voice-turn', async (req, res) => {
 app.post('/api/aj/converse', async (req, res) => {
   const result = await handleConverse(req.body as ConverseBody);
   res.status(result.status).json(result.body);
+});
+
+// ElevenLabs Single-Persona Multilingual Text-to-Speech
+app.post('/api/aj/tts', async (req, res) => {
+  const result = await handleTextToSpeech((req.body || {}) as TtsBody);
+  if (result.status !== 200 || !result.audioBuffer) {
+    res.status(result.status).json({ error: result.error || 'Voice synthesis failed.' });
+    return;
+  }
+  res.setHeader('Content-Type', result.contentType || 'audio/mpeg');
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).send(result.audioBuffer);
 });
 
 // JANZZ Finish Step: Confirmed-only "About me" generation & instruction editing

@@ -2,11 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
-  CheckCircle2,
   ChevronDown,
-  ChevronUp,
   ClipboardList,
-  FileText,
   Globe,
   HelpCircle,
   Keyboard,
@@ -27,15 +24,11 @@ import {
   Smartphone,
   Smile,
   Square,
-  Upload,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import {
-  FIELD_REGISTRY,
-  UI_COPY,
-} from '../data/fieldRegistry';
+import { UI_COPY } from '../data/fieldRegistry';
 import {
   AppLanguage,
   FieldEntry,
@@ -51,7 +44,6 @@ import {
   PROTOTYPE_SCENARIOS,
   generateJanzzTitle,
   getActiveJanzz,
-  getImportedReviewCounts,
 } from '../utils/onboardingEngine';
 import { AjMascot } from './AjMascot';
 import { JourneyProgress } from './MatchesAndDashboard';
@@ -74,8 +66,6 @@ interface OnboardingWorkspaceProps {
   busyStageLabel: string | null;
   ttsEnabled: boolean;
   apiError: string | null;
-  cvLoading: boolean;
-  cvError: string | null;
   actionToast: string | null;
   justUpdatedKeys: FieldKey[];
   focusedFieldKey: FieldKey | null;
@@ -90,7 +80,6 @@ interface OnboardingWorkspaceProps {
   onResetToNew: () => void;
   onOpenMobileSheet: (journey: JourneyType, key: FieldKey) => void;
   onClearFocusedField: () => void;
-  onFocusFormField: (journey: JourneyType, key: FieldKey) => void;
   onSelectScenario: (id: PrototypeScenarioId) => void;
   onResumeSavedSession: (simulate8h?: boolean) => void;
   onDismissSavedResume: () => void;
@@ -101,9 +90,8 @@ interface OnboardingWorkspaceProps {
   onOpenMicExplainer: () => void;
   onDismissMicExplainer: (fallbackToType: boolean) => void;
   onMicPermissionChange: (perm: OnboardingSessionState['micPermission']) => void;
-  onUploadCvFile: (file: File) => void;
-  onPasteCvText: (text: string) => void;
   onToggleTts: () => void;
+  onUnlockAudio: () => void;
   onBargeIn: () => void;
   onSendUserTurn: (text: string, source: 'voice' | 'typed') => void;
   onSendVoiceAudio: (audioBase64: string, mimeType: string, browserTranscript?: string) => void;
@@ -116,7 +104,6 @@ interface OnboardingWorkspaceProps {
     items?: string[],
     meta?: FieldEntry['meta']
   ) => void;
-  onConfirmDraft: (journey: JourneyType, key: FieldKey) => void;
   onRequestRemoveValue: (journey: JourneyType, key: FieldKey, itemText?: string) => void;
   onAttachMockFile: (journey: JourneyType, key: FieldKey, label: string) => void;
   onChooseSensitivePreferNot: (journey: JourneyType, key: FieldKey) => void;
@@ -126,8 +113,6 @@ interface OnboardingWorkspaceProps {
   onAnswerDp1: (choice: 'detail' | 'continue' | 'later') => void;
   onAnswerDp2: (choice: 'detail' | 'matches' | 'later') => void;
   onOpenFinishStep: () => void;
-  onReuseFromFirstJanzz: () => void;
-  onDismissReusePrompt: () => void;
   onAddJanzz: () => void;
   onPauseAndSave: () => void;
   onOpenDashboard: () => void;
@@ -152,8 +137,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   busyStageLabel,
   ttsEnabled,
   apiError,
-  cvLoading,
-  cvError,
   actionToast,
   justUpdatedKeys,
   focusedFieldKey,
@@ -168,7 +151,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   onResetToNew,
   onOpenMobileSheet,
   onClearFocusedField,
-  onFocusFormField,
   onSelectScenario,
   onResumeSavedSession,
   onDismissSavedResume,
@@ -179,16 +161,14 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   onOpenMicExplainer,
   onDismissMicExplainer,
   onMicPermissionChange,
-  onUploadCvFile,
-  onPasteCvText,
   onToggleTts,
+  onUnlockAudio,
   onBargeIn,
   onSendUserTurn,
   onSendVoiceAudio,
   onChangeMode,
   onSwitchJourney,
   onSaveField,
-  onConfirmDraft,
   onRequestRemoveValue,
   onAttachMockFile,
   onChooseSensitivePreferNot,
@@ -198,8 +178,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   onAnswerDp1,
   onAnswerDp2,
   onOpenFinishStep,
-  onReuseFromFirstJanzz,
-  onDismissReusePrompt,
   onAddJanzz,
   onPauseAndSave,
   onOpenDashboard,
@@ -214,9 +192,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [showLanguageMenu, setShowLanguageMenu] = useState(false);
   const [showScenarioMenu, setShowScenarioMenu] = useState(false);
-  const [showPasteCv, setShowPasteCv] = useState(false);
-  const [pastedCvText, setPastedCvText] = useState('');
-  const [cvCardExpanded, setCvCardExpanded] = useState(true);
 
   const isRecordingRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -229,26 +204,16 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   const committedTranscriptRef = useRef('');
   const sessionTranscriptRef = useRef('');
   const manualStopRef = useRef(false);
-  const cvFileInputRef = useRef<HTMLInputElement>(null);
   const typeInputRef = useRef<HTMLInputElement>(null);
 
   const copy = UI_COPY[state.language] || UI_COPY.en;
   const activeJanzz = getActiveJanzz(state);
   const lastAjTurn = [...state.transcript].reverse().find((t) => t.speaker === 'aj');
   const lastUserTurn = [...state.transcript].reverse().find((t) => t.speaker === 'user');
-  const reviewCounts = getImportedReviewCounts(state, activeJanzz);
 
   useEffect(() => {
     isRecordingRef.current = isRecording;
   }, [isRecording]);
-
-  useEffect(() => {
-    if (state.cvStatus === 'imported') {
-      setCvCardExpanded(false);
-    } else if (state.cvStatus === 'idle') {
-      setCvCardExpanded(true);
-    }
-  }, [state.cvStatus]);
 
   useEffect(() => {
     if (state.inputPanelMode === 'type') {
@@ -510,6 +475,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
 
   const handleMicPress = async () => {
     if (isAgentBusy) return;
+    onUnlockAudio();
 
     if (isRecordingRef.current) {
       stopAndSendRecording();
@@ -527,30 +493,10 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
     if (!textInput.trim() || isAgentBusy) return;
+    onUnlockAudio();
     if (isSpeaking) onBargeIn();
     onSendUserTurn(textInput.trim(), 'typed');
     setTextInput('');
-  };
-
-  const handleFocusNextUnconfirmed = () => {
-    const checkProfile = Object.values(state.profile.fields).find(
-      (f) => f && f.value && !f.confirmed
-    );
-    const checkJanzz = Object.values(activeJanzz.fields).find(
-      (f) => f && f.value && !f.confirmed
-    );
-    const target =
-      state.activeJourney === 'profile'
-        ? checkProfile || checkJanzz
-        : checkJanzz || checkProfile;
-
-    if (target) {
-      const reg = FIELD_REGISTRY.find((r) => r.key === target.key);
-      if (reg) {
-        onFocusFormField(reg.journey, reg.key);
-      }
-    }
-    onSetMobileTab('form');
   };
 
   const openFormDirectly = () => {
@@ -670,25 +616,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                 </div>
               )}
             </div>
-
-            {/* Imported Review Counter */}
-            {reviewCounts.unconfirmedCount > 0 && (
-              <button
-                type="button"
-                onClick={handleFocusNextUnconfirmed}
-                className="hidden sm:inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
-              >
-                <FileText className="h-3.5 w-3.5 text-amber-700" />
-                <span className="font-mono tabular-nums">
-                  {reviewCounts.unconfirmedCount} to review
-                </span>
-                {reviewCounts.checkThisCount > 0 && (
-                  <span className="text-amber-700">
-                    · {reviewCounts.checkThisCount} Check this
-                  </span>
-                )}
-              </button>
-            )}
           </div>
 
           {/* Center: Clean Essentials/Details Progress Checkmarks (zero Tier labels, zero percentages) */}
@@ -848,12 +775,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
               }`}
             >
               <ClipboardList className="h-3.5 w-3.5" />
-              <span>
-                Form
-                {reviewCounts.unconfirmedCount > 0
-                  ? ` (${reviewCounts.unconfirmedCount})`
-                  : ''}
-              </span>
+              <span>Form</span>
             </button>
           </div>
         </div>
@@ -970,7 +892,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                 <div className="flex-1 rounded-xl border border-white/25 bg-white/15 p-4 backdrop-blur-sm">
                   <p className="font-display text-sm font-bold leading-snug text-white sm:text-base">
                     {lastAjTurn?.text ||
-                      "Hi, I'm AJ! Tell me where you're based and what role you're looking for — or drop your CV below."}
+                      "Hi, I'm AJ! Tell me where you're based and what role you're looking for — we'll fill everything together."}
                   </p>
                   {lastAjTurn?.helperText && (
                     <p className="mt-2 text-xs leading-relaxed text-white/85">
@@ -987,143 +909,6 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                     </button>
                   )}
                 </div>
-              </div>
-
-              {/* "Here's what I found" Summary Card after CV import */}
-              {state.cvStatus === 'imported' && (
-                <div className="rounded-xl border border-white/30 bg-white p-4 text-slate-900 shadow-sm">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#0C587C]">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                      <span>Here’s what I found · {state.cvUploadedName || 'Your CV'}</span>
-                    </div>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0C587C]">
-                      <FileText className="h-3 w-3" />
-                      <span>From CV</span>
-                    </span>
-                  </div>
-                  <p className="mt-2 text-xs leading-relaxed text-slate-700">
-                    {state.cvSummary ||
-                      'I filled your Profile and JANZZ form fields marked From CV. Review and confirm your essentials in the form.'}
-                  </p>
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
-                    <span className="font-medium text-slate-600">
-                      {reviewCounts.totalImported} imported ·{' '}
-                      <span className="text-amber-800 font-semibold">
-                        {reviewCounts.unconfirmedCount} awaiting confirmation
-                      </span>
-                      {reviewCounts.checkThisCount > 0
-                        ? ` (${reviewCounts.checkThisCount} Check this)`
-                        : ''}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleFocusNextUnconfirmed}
-                      className="cursor-pointer font-semibold text-[#177F9B] hover:underline"
-                    >
-                      Review in form
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Pinned CV Upload & Paste Card */}
-              <div className="rounded-xl border border-white/25 bg-[#0A4A6B]/65 p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                    <FileText className="h-4 w-4 text-cyan-200 shrink-0" />
-                    <span>
-                      {state.cvStatus === 'parsing' || cvLoading
-                        ? `Reading ${state.cvUploadedName || 'your CV'}...`
-                        : state.cvStatus === 'imported'
-                          ? `CV imported (${state.cvUploadedName || 'file'})`
-                          : 'Skip typing — upload or paste your CV'}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setCvCardExpanded((v) => !v)}
-                    className="flex items-center gap-1 cursor-pointer text-[11px] font-medium text-cyan-100 hover:text-white"
-                  >
-                    <span>{cvCardExpanded ? 'Hide' : 'Replace / paste'}</span>
-                    {cvCardExpanded ? (
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </div>
-
-                {(state.cvStatus === 'parsing' || cvLoading) && (
-                  <div className="mt-3 flex items-center gap-2.5 rounded-lg border border-white/20 bg-black/20 p-3 text-xs text-white">
-                    <Loader2 className="h-4 w-4 animate-spin text-cyan-200 shrink-0" />
-                    <span>
-                      Extracting Profile essentials and JANZZ search details into your form...
-                    </span>
-                  </div>
-                )}
-
-                {cvError && (
-                  <div className="mt-2.5 rounded-lg border border-amber-300/60 bg-amber-950/60 p-2.5 text-xs text-amber-100">
-                    {cvError}
-                  </div>
-                )}
-
-                {cvCardExpanded && state.cvStatus !== 'parsing' && !cvLoading && (
-                  <div className="mt-3 space-y-2.5">
-                    <input
-                      ref={cvFileInputRef}
-                      type="file"
-                      accept=".pdf,.txt,.md,.png,.jpg,.jpeg"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) onUploadCvFile(f);
-                      }}
-                    />
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => cvFileInputRef.current?.click()}
-                        className="flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/30 bg-white/15 px-3 text-xs font-semibold text-white hover:bg-white/25"
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                        <span>Upload CV</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowPasteCv((v) => !v)}
-                        className="flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/30 bg-white/15 px-3 text-xs font-semibold text-white hover:bg-white/25"
-                      >
-                        <FileText className="h-3.5 w-3.5" />
-                        <span>{showPasteCv ? 'Cancel paste' : 'Paste CV text'}</span>
-                      </button>
-                    </div>
-
-                    {showPasteCv && (
-                      <div className="space-y-2">
-                        <textarea
-                          rows={4}
-                          value={pastedCvText}
-                          onChange={(e) => setPastedCvText(e.target.value)}
-                          placeholder="Paste plain text from your CV or resume here..."
-                          className="w-full rounded-lg border border-white/30 bg-white p-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          disabled={!pastedCvText.trim()}
-                          onClick={() => {
-                            onPasteCvText(pastedCvText.trim());
-                            setShowPasteCv(false);
-                          }}
-                          className="min-h-[36px] w-full cursor-pointer rounded-lg bg-white px-3 text-xs font-bold text-[#0C587C] hover:bg-slate-100 disabled:opacity-45"
-                        >
-                          Parse pasted CV
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
               </div>
 
               {/* Last User Turn & Busy Indicator */}
@@ -1188,6 +973,7 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
                         <button
                           type="button"
                           onClick={async () => {
+                            onUnlockAudio();
                             onDismissMicExplainer(false);
                             await beginLiveRecording();
                           }}
@@ -1416,15 +1202,12 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
               onOpenMobileSheet={onOpenMobileSheet}
               onSwitchJourney={onSwitchJourney}
               onSaveField={onSaveField}
-              onConfirmDraft={onConfirmDraft}
               onRequestRemoveValue={onRequestRemoveValue}
               onAttachMockFile={onAttachMockFile}
               onChooseSensitivePreferNot={onChooseSensitivePreferNot}
               onAnswerDp1={onAnswerDp1}
               onAnswerDp2={onAnswerDp2}
               onOpenFinishStep={onOpenFinishStep}
-              onReuseFromFirstJanzz={onReuseFromFirstJanzz}
-              onDismissReusePrompt={onDismissReusePrompt}
             />
 
             {/* Bottom dock */}
@@ -1549,9 +1332,9 @@ export const OnboardingWorkspace: React.FC<OnboardingWorkspaceProps> = ({
             </div>
             <ul className="mt-4 space-y-2.5 text-sm text-slate-600">
               <li>• Tap <strong>Tap to speak</strong> to talk with AJ, or switch to <strong>Type instead</strong> anytime.</li>
-              <li>• Upload or paste your CV to pre-fill the <strong>Profile & JANZZ Form</strong> automatically.</li>
               <li>• Edit any field directly in the form — voice and form stay synced in real time.</li>
-              <li>• Imported CV values are marked <strong>From CV</strong> and <strong>Check this</strong> until you confirm them.</li>
+              <li>• Confirm your full <strong>Profile</strong> before starting <strong>JANZZ</strong>, then confirm &amp; publish your <strong>JANZZ</strong> at the end.</li>
+              <li>• Open the top-left <strong>Menu</strong> anytime to access standalone <strong>CV Import</strong> or add another <strong>JANZZ</strong>.</li>
             </ul>
             <div className="mt-6 flex justify-end">
               <button

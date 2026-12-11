@@ -118,8 +118,10 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                   <User className="h-4 w-4 text-[#177F9B]" />
                   <span>Profile</span>
                 </span>
-                {profileReady ? (
+                {state.profile.journeyConfirmed ? (
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                ) : profileReady ? (
+                  <span className="text-[11px] font-medium text-[#177F9B]">Ready</span>
                 ) : (
                   <span className="text-[11px] font-medium text-slate-400">Form</span>
                 )}
@@ -142,8 +144,10 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                   <Briefcase className="h-4 w-4 text-[#177F9B]" />
                   <span>JANZZ</span>
                 </span>
-                {janzzReady ? (
+                {activeJanzz.journeyConfirmed ? (
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                ) : janzzReady ? (
+                  <span className="text-[11px] font-medium text-[#177F9B]">Ready</span>
                 ) : (
                   <span className="text-[11px] font-medium text-slate-400">Form</span>
                 )}
@@ -242,6 +246,33 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                   <LayoutDashboard className="h-4 w-4 text-[#177F9B]" />
                   <span>Overview Dashboard</span>
                 </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Standalone Tools */}
+          <div>
+            <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Tools
+            </p>
+            <div className="mt-2 space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigateScreen('cv_import');
+                  onClose();
+                }}
+                className={`flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-xl px-3 text-left text-sm font-semibold transition-colors ${
+                  state.activeScreen === 'cv_import'
+                    ? 'bg-[#EFFAFD] text-[#0C587C]'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <FileText className="h-4 w-4 text-[#177F9B]" />
+                  <span>CV Import</span>
+                </span>
+                <span className="text-[11px] font-medium text-slate-400">Separate</span>
               </button>
             </div>
           </div>

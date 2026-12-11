@@ -89,6 +89,8 @@ export interface ProfileState {
   tierStatus: TierProgress;
   decisionPoint1: 'unreached' | 'pending' | 'detail' | 'continue' | 'later';
   extrasGate: 'unreached' | 'pending' | 'accepted' | 'later';
+  journeyConfirmed?: boolean;
+  confirmedAt?: number;
 }
 
 export interface AboutMeDraft {
@@ -123,6 +125,8 @@ export interface JanzzRecord {
   reusedFromJanzzId?: string;
   aboutMe?: AboutMeDraft | null;
   coverPhoto?: CoverPhotoConfig | null;
+  journeyConfirmed?: boolean;
+  confirmedAt?: number;
   publishStatus: 'draft' | 'published';
   publishedAt?: number;
   finishSkipped?: boolean;
@@ -143,6 +147,8 @@ export type ActiveScreen =
   | 'chapter_profile'
   | 'chapter_janzz_key'
   | 'chapter_janzz_contract'
+  | 'add_janzz'
+  | 'cv_import'
   | 'janzz_finish'
   | 'janzz_review'
   | 'matches'
@@ -228,18 +234,17 @@ export interface JobMatchItem {
 
 export type PrototypeScenarioId =
   | 'fresh_entry'
-  | 'cv_parsing'
-  | 'cv_imported'
-  | 'imported_review'
   | 'mic_explainer'
   | 'mic_denied'
   | 'mid_conversation'
   | 'pending_dp'
   | 'tier_complete'
+  | 'add_janzz_reuse'
   | 'about_me_edit'
   | 'pending_finishing'
   | 'draft_janzz'
   | 'published_janzz'
+  | 'cv_import_tool'
   | 'simulate_8h_return';
 
 export interface OnboardingSessionState {

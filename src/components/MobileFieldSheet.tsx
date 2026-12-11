@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -49,7 +48,6 @@ interface MobileFieldSheetProps {
     items?: string[],
     meta?: FieldEntry['meta']
   ) => void;
-  onConfirmDraft: (journey: JourneyType, key: FieldKey) => void;
   onRequestRemove: (journey: JourneyType, key: FieldKey, itemText?: string) => void;
   onAttachFile: (journey: JourneyType, key: FieldKey, label: string) => void;
   onChoosePreferNot: (journey: JourneyType, key: FieldKey) => void;
@@ -63,7 +61,6 @@ export const MobileFieldSheet: React.FC<MobileFieldSheetProps> = ({
   market,
   residenceValue,
   onSave,
-  onConfirmDraft,
   onRequestRemove,
   onAttachFile,
   onChoosePreferNot,
@@ -106,7 +103,6 @@ export const MobileFieldSheet: React.FC<MobileFieldSheetProps> = ({
   const isAvailability = reg.key === 'availability';
   const isSensitive = Boolean(reg.sensitivePrivate);
   const hasValue = Boolean(entry?.value?.trim()) || Boolean(entry?.items && entry.items.length > 0);
-  const isCheckThis = entry?.status === 'needs_look' && !entry?.confirmed;
 
   const handleAddChip = (raw: string) => {
     const clean = raw.trim();
@@ -162,8 +158,6 @@ export const MobileFieldSheet: React.FC<MobileFieldSheetProps> = ({
     const trimmed = textVal.trim();
     if (trimmed) {
       onSave(journey, fieldKey, trimmed, undefined, entry?.meta);
-    } else if (hasValue && !entry?.confirmed) {
-      onConfirmDraft(journey, fieldKey);
     }
     onClose();
   };
@@ -192,22 +186,12 @@ export const MobileFieldSheet: React.FC<MobileFieldSheetProps> = ({
                 {reg.label}
                 {reg.requiredInT1 && <span className="ml-0.5 text-rose-600">*</span>}
               </h2>
-              {entry?.confirmed ? (
+              {hasValue && (
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  <span>Confirmed</span>
+                  <span>Saved</span>
                 </span>
-              ) : isCheckThis ? (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800">
-                  <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-                  <span>Check this</span>
-                </span>
-              ) : entry?.source === 'cv' ? (
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-[#0C587C]">
-                  <FileText className="h-3.5 w-3.5" />
-                  <span>From CV</span>
-                </span>
-              ) : null}
+              )}
             </div>
             <p className="mt-0.5 text-xs text-slate-500">{reg.purposePrompt}</p>
           </div>
@@ -548,7 +532,7 @@ export const MobileFieldSheet: React.FC<MobileFieldSheetProps> = ({
                   className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl bg-[#177F9B] px-5 text-xs font-semibold text-white hover:bg-[#116880]"
                 >
                   <Check className="h-4 w-4" />
-                  <span>Confirm & Save</span>
+                  <span>Save</span>
                 </button>
               )}
             </div>

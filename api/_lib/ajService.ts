@@ -44,6 +44,18 @@ export interface AboutMeBody {
   language: string;
 }
 
+export interface TtsBody {
+  text: string;
+  language?: string;
+}
+
+export interface TtsBinaryResult {
+  status: number;
+  audioBuffer?: Buffer;
+  contentType?: string;
+  error?: string;
+}
+
 export interface ServerlessRequest extends IncomingMessage {
   body?: unknown;
 }
@@ -280,22 +292,22 @@ function buildConverseInstruction(body: ConverseBody): string {
       ? body.recentHistory.map((h) => `${h.speaker === 'aj' ? 'AJ' : 'User'}: ${h.text}`).join('\n')
       : 'None';
 
-  return `You are AJ, a warm, human-centered conversational onboarding assistant for JANZZ (PRD v4).
+  return `You are AJ, a warm, human-centered conversational onboarding assistant for JANZZ.
 Respond in ${languageNames[body.language] || 'English'} (localized naturally for market ${body.market}).
 
 EXACT VALID FIELD KEYS (use ONLY these exact key strings):
-Profile Tier 1: profileName, fullName, residence, contact
-Profile Tier 2: streetState, nationalities, highestEducation, links
-Profile Tier 3: achievements, memberships, hobbies, placeOfBirth, birthdate
-JANZZ Tier 1: occupation, paidExperience, contractType, mainSkills, workPermit, desiredWorkPlace, availability, oralLanguage
-JANZZ Tier 2: specializations, functionsRoles, targetIndustries, educationQualification, fullSkillsLevels, writtenLanguage, vehicleMachine, desiredSalary
-JANZZ Tier 3: educationDetails, earlierJobs
+Profile Essentials: profileName, fullName, residence, contact
+Profile Additional: streetState, nationalities, highestEducation, links
+Profile Background: achievements, memberships, hobbies, placeOfBirth, birthdate
+JANZZ Essentials: occupation, paidExperience, contractType, mainSkills, workPermit, desiredWorkPlace, availability, oralLanguage
+JANZZ Additional: specializations, functionsRoles, targetIndustries, educationQualification, fullSkillsLevels, writtenLanguage, vehicleMachine, desiredSalary
+JANZZ Background: educationDetails, earlierJobs
 
-CRITICAL RULES FROM PRD v4:
+CRITICAL RULES:
 1. EXTRACT EVERYTHING MENTIONED: Extract EVERY valid field present in the user's message across both Profile and JANZZ (opportunistic capture), mapping to exact FieldKeys above.
-2. VERIFY, DON'T ASK: If there are draft/CV fields listed below and the user agrees/confirms, put those FieldKeys in confirmationsDetected. Never auto-confirm sensitive or identifier fields by voice alone.
+2. JOURNEY-END CONFIRMATION: Do NOT ask the user to confirm individual fields one by one during conversation. Every extracted value is saved directly to the form; the user confirms the complete Profile or JANZZ journey at the end of that journey.
 3. PURPOSEFUL QUESTIONS: Never sound like a voice-controlled form. Ask 1–2 grouped natural questions covering missing fields in the current journey (${body.activeJourney}, priority ${body.activeTier}). Never re-ask a field already in Known Fields.
-4. IDENTIFIERS BY VOICE: fullName, contact, links must NEVER be accepted as final from speech alone. If inputSource is 'voice' and the user speaks a name, email, phone, or URL, extract it with isIdentifierAttemptedByVoice=true and ask them to verify it directly in the form.
+4. IDENTIFIERS BY VOICE: For fullName, contact, or links spoken by voice (inputSource === 'voice'), extract them with isIdentifierAttemptedByVoice=true and briefly remind the user to verify the spelling in the form before confirming their Profile at the end.
 5. SENSITIVE FIELDS: NEVER ask about religion, maritalStatus, or socialTag.
 6. TWO DIRECTIONS: If user mentions two distinct job roles at once, set twoDirectionsDetected with roleA & roleB.
 7. DYNAMIC PRIORITY: First-job / no paid experience -> indicatesFirstJob=true. Driver / forklift / truck / crane / machine operator -> impliesVehicle=true.
@@ -303,13 +315,138 @@ CRITICAL RULES FROM PRD v4:
 9. USER-FACING VOCABULARY: NEVER mention "Tier 1", "Tier 2", "Tier 3", "T1/T2/T3", "cards", or "bottom sheet" in ajMessage or suggestedReplies. Refer naturally to "essentials", "details", and "the form".
 10. Keep ajMessage crisp (1–2 natural sentences max).
 
-Current Journey: ${body.activeJourney} (Tier ${body.activeTier})${body.isSecondJanzz ? ' — JANZZ #2 (reuse languages/permit/education, ask only differences).' : ''}
+Current Journey: ${body.activeJourney} (Priority ${body.activeTier})${body.isSecondJanzz ? ' — JANZZ #2+ (shared fields may already be reused; ask only what differs for this role).' : ''}
 Current Target Fields: ${(body.currentTargetKeys || []).join(', ')}
-Already Known / Confirmed Fields: ${body.knownFieldsSummary || 'None yet'}
-Draft / CV Fields Waiting Verification: ${body.draftFieldsToVerify || 'None'}
-Still Missing in Active Tier: ${body.missingFieldsSummary || 'None — ready for Decision Point!'}
+Already Filled Fields: ${body.knownFieldsSummary || 'None yet'}
+Still Missing in Current Essentials: ${body.missingFieldsSummary || 'None — ready for Decision Point!'}
 Recent conversation:
 ${historyText}`;
+}
+
+function resolveElevenLabsApiKey(): string | null {
+  const raw = process.env.ELEVENLABS_API_KEY;
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^['"]|['"]$/g, '');
+  if (!cleaned || cleaned === 'MY_ELEVENLABS_API_KEY') {
+    return null;
+  }
+  return cleaned;
+}
+
+const DEFAULT_PERSONA_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL';
+const ALLOWED_TTS_LANGUAGES = new Set(['en', 'id', 'vi', 'de', 'fr', 'it']);
+let cachedAccountVoiceId: string | null = null;
+
+function resolveConfiguredVoiceId(): string {
+  const raw = process.env.ELEVENLABS_VOICE_ID?.trim().replace(/^['"]|['"]$/g, '');
+  if (raw && /^[a-zA-Z0-9_-]{6,64}$/.test(raw)) {
+    return raw;
+  }
+  return cachedAccountVoiceId || DEFAULT_PERSONA_VOICE_ID;
+}
+
+async function fetchFirstAvailableVoiceId(apiKey: string): Promise<string | null> {
+  try {
+    const resp = await fetch('https://api.elevenlabs.io/v1/voices', {
+      method: 'GET',
+      headers: {
+        'xi-api-key': apiKey,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { voices?: Array<{ voice_id?: string }> };
+    const firstId = data.voices?.find((v) => typeof v.voice_id === 'string' && v.voice_id.trim())?.voice_id;
+    if (firstId) {
+      cachedAccountVoiceId = firstId.trim();
+      return cachedAccountVoiceId;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function handleTextToSpeech(body: TtsBody): Promise<TtsBinaryResult> {
+  const apiKey = resolveElevenLabsApiKey();
+  if (!apiKey) {
+    return {
+      status: 503,
+      error: 'ELEVENLABS_API_KEY is not configured on the server.',
+    };
+  }
+
+  const rawText = typeof body?.text === 'string' ? body.text.trim() : '';
+  if (!rawText) {
+    return { status: 400, error: 'Text is required for speech synthesis.' };
+  }
+  const cleanText = rawText.slice(0, 2500);
+
+  const requestedLang = typeof body?.language === 'string' ? body.language.trim().toLowerCase() : 'en';
+  const languageCode = ALLOWED_TTS_LANGUAGES.has(requestedLang) ? requestedLang : 'en';
+
+  const synthesizeWithVoice = async (voiceId: string) => {
+    return fetch(
+      `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`,
+      {
+        method: 'POST',
+        headers: {
+          'xi-api-key': apiKey,
+          'Content-Type': 'application/json',
+          Accept: 'audio/mpeg',
+        },
+        body: JSON.stringify({
+          text: cleanText,
+          model_id: 'eleven_flash_v2_5',
+          language_code: languageCode,
+          voice_settings: {
+            stability: 0.5,
+            similarity_boost: 0.78,
+            style: 0.12,
+            use_speaker_boost: true,
+          },
+        }),
+        signal: AbortSignal.timeout(15000),
+      }
+    );
+  };
+
+  try {
+    let voiceId = resolveConfiguredVoiceId();
+    let resp = await synthesizeWithVoice(voiceId);
+
+    // If the default pre-made voice isn't enabled on this ElevenLabs account, discover the first available voice once.
+    if ((resp.status === 400 || resp.status === 404) && !process.env.ELEVENLABS_VOICE_ID) {
+      const discovered = await fetchFirstAvailableVoiceId(apiKey);
+      if (discovered && discovered !== voiceId) {
+        voiceId = discovered;
+        resp = await synthesizeWithVoice(voiceId);
+      }
+    }
+
+    if (!resp.ok) {
+      if (resp.status === 401 || resp.status === 403) {
+        return { status: resp.status, error: 'ElevenLabs API key was rejected.' };
+      }
+      if (resp.status === 429) {
+        return { status: 429, error: 'ElevenLabs quota or rate limit reached.' };
+      }
+      return { status: resp.status >= 500 ? 502 : resp.status, error: `ElevenLabs TTS failed (HTTP ${resp.status}).` };
+    }
+
+    const arrayBuf = await resp.arrayBuffer();
+    return {
+      status: 200,
+      audioBuffer: Buffer.from(arrayBuf),
+      contentType: 'audio/mpeg',
+    };
+  } catch {
+    return {
+      status: 502,
+      error: 'Unable to reach ElevenLabs voice synthesis service right now.',
+    };
+  }
 }
 
 export function handleHealth(): ApiResult {
@@ -318,6 +455,7 @@ export function handleHealth(): ApiResult {
     body: {
       ok: true,
       hasKey: Boolean(resolveGeminiApiKey()),
+      hasElevenLabsKey: Boolean(resolveElevenLabsApiKey()),
     },
   };
 }

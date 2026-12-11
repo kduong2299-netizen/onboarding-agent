@@ -22,7 +22,6 @@ import {
 import {
   generateJanzzTitle,
   getActiveJanzz,
-  getImportedReviewCounts,
 } from '../utils/onboardingEngine';
 import { JourneyProgress } from './MatchesAndDashboard';
 
@@ -51,7 +50,6 @@ export const JanzzReviewView: React.FC<JanzzReviewViewProps> = ({
 }) => {
   const janzz: JanzzRecord = getActiveJanzz(state);
   const [confirmPublishChecked, setConfirmPublishChecked] = useState(false);
-  const reviewCounts = getImportedReviewCounts(state, janzz);
 
   const essentialJanzzKeys: FieldKey[] = [
     'occupation',
@@ -87,9 +85,9 @@ export const JanzzReviewView: React.FC<JanzzReviewViewProps> = ({
 
   const isPublished = janzz.publishStatus === 'published';
   const canPublish =
-    Boolean(janzz.fields.occupation?.confirmed) &&
-    Boolean(janzz.fields.desiredWorkPlace?.confirmed) &&
-    Boolean(janzz.fields.contractType?.confirmed) &&
+    Boolean(janzz.fields.occupation?.value.trim()) &&
+    Boolean(janzz.fields.desiredWorkPlace?.value.trim()) &&
+    Boolean(janzz.fields.contractType?.value.trim()) &&
     Boolean(janzz.aboutMe?.accepted) &&
     confirmPublishChecked;
 
@@ -108,26 +106,14 @@ export const JanzzReviewView: React.FC<JanzzReviewViewProps> = ({
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
             <span className="font-semibold text-slate-800">{reg.label}</span>
             <span aria-hidden="true">·</span>
-            {entry?.confirmed ? (
+            {entry?.value ? (
               <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Confirmed
-              </span>
-            ) : entry?.value ? (
-              <span className="inline-flex items-center gap-1 font-medium text-amber-800">
-                <AlertTriangle className="h-3.5 w-3.5 text-amber-600" /> Check this
+                <CheckCircle2 className="h-3.5 w-3.5" /> Filled
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 text-slate-500">
                 <Clock className="h-3.5 w-3.5" /> Missing
               </span>
-            )}
-            {entry?.source === 'cv' && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1 font-medium text-[#0C587C]">
-                  <FileText className="h-3 w-3" /> From CV
-                </span>
-              </>
             )}
           </div>
           <p className="mt-1 text-sm font-medium text-slate-900">
@@ -278,23 +264,7 @@ export const JanzzReviewView: React.FC<JanzzReviewViewProps> = ({
           </div>
         </section>
 
-        {reviewCounts.unconfirmedCount > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-              <span>
-                {reviewCounts.unconfirmedCount} item(s) still need review before they count toward matching.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onBackToWorkspace}
-              className="cursor-pointer font-semibold underline"
-            >
-              Review in workspace
-            </button>
-          </div>
-        )}
+        {/* Unconfirmed warning banner removed — confirmation happens once at journey end below */}
 
         {/* About me & Cover Photo Card */}
         <section className="rounded-2xl border border-slate-200 bg-white p-6">
@@ -413,10 +383,10 @@ export const JanzzReviewView: React.FC<JanzzReviewViewProps> = ({
               <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#177F9B]" />
               <div className="flex-1">
                 <h2 className="font-display text-base font-bold text-slate-900">
-                  Ready to publish your JANZZ?
+                  Confirm & publish your JANZZ journey?
                 </h2>
                 <p className="mt-1 text-xs text-slate-600">
-                  Publishing activates employer matching with your confirmed details and accepted About me. You can also save as a draft and finish later.
+                  Review your Profile, JANZZ details, and About me above, then confirm the full journey once to publish and activate employer matching.
                 </p>
 
                 <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-[#F8FBFC] p-3.5 text-xs text-slate-800">
@@ -427,7 +397,7 @@ export const JanzzReviewView: React.FC<JanzzReviewViewProps> = ({
                     className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#177F9B]"
                   />
                   <span>
-                    I confirm that my essential details and About me summary are accurate and ready to publish.
+                    I confirm that my Profile details, JANZZ search details, and About me summary are accurate and ready to publish.
                   </span>
                 </label>
 
